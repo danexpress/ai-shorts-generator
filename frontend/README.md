@@ -51,18 +51,15 @@ node frontend/browser-smoke.cjs
 `story-ui.js` holds the Story screens; the page controller owns their state and API calls (`storyView()` in the `.dc.html`).
 
 1. **Start:** New Project → **Story**. Choose *Write from a topic* or *Paste a story*, then pick a genre, a length (30/45/60 s) and an optional tone. *Write script* waits about 20 s for Claude and opens the story.
-2. **Editor:** a three-step page whose stepper shows *Script → Voice → Render* as done, current or still to do.
-   - **Script:** edit the title, hook and each scene's narration, visuals and mood. Word count, budget and estimated length update as you type, and timing warnings come from the server.
-     - Unsaved edits block the voice step.
-     - *Write a new version* and *Shorten script* ask Claude again.
-     - If the story changed in another tab, the save is refused and the latest version is reloaded, keeping your edits.
-   - **Voice:** pick an engine (unavailable ones are disabled, with the reason shown), a voice and a speed, which starts at the engine's default. Generation shows per-scene progress, then an audio player.
-     - A voiceover over 60 s offers *Shorten script*.
-     - Editing the narration marks the voice out of date.
-   - **Render:** pick a background (AI pictures, generated loops shown as colour swatches, your folder's loops, your uploads), music, caption style and title card (title, hook or none). With AI pictures you can tick *Draw new pictures*; rendering shows *Drawing scene pictures… n%*, and the scene thumbnails appear above the final preview. Rendering shows progress, then the final preview, *Download MP4* and *Review & publish*. From publishing, *Back to your story* returns here.
+2. **Editor:** a light scene editor for fixing what the automation got wrong (no timeline, effects or transitions). Every change saves itself about a second after you stop typing; the *Video* panel says *Saving…*, *All changes saved*, or why a change was refused (with *Try again*). Saves go one at a time with the latest revision; if the story changed elsewhere the save is retried once on the newer version.
+   - **Video:** title, hook, the default voice preset (with *Sample*) and visual style preset, the scene count and total length, the word budget with timing warnings, *Shorten script* and *Write a new script*.
+   - **Scene list** (left): a thumbnail, the narration's start, words and seconds, and badges for an out-of-date voice, a queued or failed preview. Drag a scene, use its ↑/↓ buttons, or press Alt+↑/↓ on it to reorder.
+   - **Scene** (right): narration (the captions come from it) with words and seconds; *What we see* and mood for AI pictures; the picture with its source and licence, *Upload image* (licence, credit, link and a required rights confirmation) and *Choose from library*; trim start and end, with the kept words shown and cut words struck through; a voice and a visual style for this scene (*Video default* or a preset) with *Sample*; *Include in video*, *Undo (n)*, *Duplicate* and *Delete*; *Regenerate scene* and *Preview scene*, whose 540×960 clip plays in place.
+   - **Background, music & render:** the background for scenes without their own image (AI pictures, generated loops, your folder's loops, your uploads), music, caption style (used by the *Classic* style), captions on or off and the title card. *Preview all* joins quick previews of every scene. *Render final* (or *Voice n scenes and render* when some need speaking) shows progress, then the final preview, *Download MP4* and *Review & publish*. From publishing, *Back to your story* returns here.
+   - Editing is locked only while a voice or the final render runs; previews never lock it.
 3. **Stories:** listed in the sidebar with their status.
 
-While a voice or render runs, the page polls the story every 1.5 s, stops when you leave the page, and shows the server's readable error if the job fails. The mock backend answers story calls with `STORY_UNAVAILABLE`, because Story Mode needs the real script writer, voices and FFmpeg.
+While a voice, render or preview runs, the page polls the story every 1.5 s, stops when you leave the page, and shows the server's readable error if the job fails. The mock backend answers story calls with `STORY_UNAVAILABLE`, because Story Mode needs the real script writer, voices and FFmpeg.
 
 ## Social publishing
 
