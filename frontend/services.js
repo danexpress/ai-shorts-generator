@@ -131,6 +131,19 @@
     ['renderStory', 'POST', '/v1/stories/{id}/render'],
     ['listStoryRenders', 'GET', '/v1/stories/{id}/renders'],
     ['getStoryImageLinks', 'POST', '/v1/stories/{id}/images/links'],
+    ['listStoryPresets', 'GET', '/v1/story-presets'],
+    ['updateStorySettings', 'PATCH', '/v1/stories/{id}/settings'],
+    ['updateStoryScene', 'PATCH', '/v1/stories/{id}/scenes/{sceneId}'],
+    ['deleteStoryScene', 'DELETE', '/v1/stories/{id}/scenes/{sceneId}'],
+    ['duplicateStoryScene', 'POST', '/v1/stories/{id}/scenes/{sceneId}/duplicate'],
+    ['reorderStoryScenes', 'PUT', '/v1/stories/{id}/scene-order'],
+    ['undoStoryScene', 'POST', '/v1/stories/{id}/scenes/{sceneId}/undo'],
+    ['regenerateStoryScene', 'POST', '/v1/stories/{id}/scenes/{sceneId}/regenerate'],
+    ['previewStoryScene', 'POST', '/v1/stories/{id}/scenes/{sceneId}/preview'],
+    ['previewStory', 'POST', '/v1/stories/{id}/preview'],
+    ['sampleStoryVoice', 'POST', '/v1/stories/{id}/voice-sample'],
+    ['listStoryImages', 'GET', '/v1/stories/{id}/images'],
+    ['uploadStoryImage', 'POST', '/v1/stories/{id}/images'],
 
     ['listSocialAccounts', 'GET', '/v1/social-accounts'],
     ['connectSocialAccount', 'GET', '/v1/social-accounts/{id}/connect'],
@@ -162,6 +175,8 @@
     ['getUsage', 'GET', '/v1/usage'],
   ];
   const API_METHODS = ENDPOINTS.map((e) => e[0]);
+  // Operations whose body is a file sent as raw bytes rather than JSON.
+  const RAW_UPLOADS = new Set(['uploadMedia', 'uploadStoryImage']);
 
   /* ---------- pure helpers (shared, tested) ---------- */
 
@@ -339,13 +354,14 @@
     const send = async (verb, url, body, name, opts) => {
       const h = { Accept: 'application/json', ...headers };
       const sendBody = body !== undefined && verb !== 'GET';
-      if (name === 'uploadMedia') h['Content-Type'] = body.type || 'application/octet-stream';
+      const raw = RAW_UPLOADS.has(name);
+      if (raw) h['Content-Type'] = body.type || 'application/octet-stream';
       else if (sendBody) h['Content-Type'] = 'application/json';
       if (opts.idempotencyKey) h['Idempotency-Key'] = opts.idempotencyKey;
       if (verb !== 'GET' && csrfToken) h['X-CSRF-Token'] = csrfToken;
       let res;
       try {
-        const requestBody = !sendBody ? undefined : name === 'uploadMedia' ? body : JSON.stringify(body);
+        const requestBody = !sendBody ? undefined : raw ? body : JSON.stringify(body);
         res = await doFetch(url, { method: verb, headers: h, credentials: 'include', body: requestBody });
       } catch (e) {
         throw new ApiError('NETWORK_ERROR', null, 0);
@@ -374,9 +390,11 @@
     const api = {};
     for (const [name, verb, path] of ENDPOINTS) {
       api[name] = async (...args) => {
-        const url = origin + path.replace(/\{\w+\}/g, () => encodeURIComponent(args.shift()));
+        let url = origin + path.replace(/\{\w+\}/g, () => encodeURIComponent(args.shift()));
         const body = args[0];
         const opts = args[1] || {};
+        // Query parameters (e.g. a revision on DELETE, an image's licence on upload).
+        if (opts.query) url += '?' + new URLSearchParams(Object.entries(opts.query).filter(([, v]) => v != null && v !== '')).toString();
         if (name === 'signIn' || name === 'signOut') endSession();
         const requestGeneration = sessionGeneration;
         let { res, data } = await send(verb, url, body, name, opts);

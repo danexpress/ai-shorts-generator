@@ -411,13 +411,19 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   const written = page.state.story.current;
   assert.equal(written.status, 'draft');
   assert.ok(written.script.scenes.length >= 3 && written.warnings.length === 0);
-  page.renderVals().story.editScene(0, 'narration', written.script.scenes[0].narration + ' It was cold.');
-  await page.renderVals().story.saveScript();
+  const first = written.script.scenes[0];
+  page.renderVals().story.editScene(first.id, 'narration', first.narration + ' It was cold.', 5000);
+  await page.flushStoryEdits();
   assert.equal(page.state.story.current.scriptSource, 'edited');
-  assert.equal(page.state.story.dirty, false);
-  assert.equal(page.state.story.voiceChoice.provider, 'demo');
-  await page.renderVals().story.generateVoice();
-  assert.equal(page.state.story.current.status, 'voicing');  // the worker would pick it up
+  assert.equal(page.state.story.current.script.scenes[0].narration, first.narration + ' It was cold.');
+  assert.equal(page.state.story.saveError, null);
+  assert.ok(page.renderVals().story.voices.some(p => p.id === 'demo-low' && p.available));
+  page.renderVals().story.editVideo('voicePreset', 'demo-low');
+  await page.flushStoryEdits();
+  assert.equal(page.state.story.current.defaults.voicePreset, 'demo-low');
+  await page.renderVals().story.preview(first.id);
+  assert.equal(page.state.story.current.status, 'previewing');  // the worker would pick it up
+  assert.equal(page.state.story.current.scenes[0].preview.state, 'queued')
   page.go('stories');
   await page.loadStories();
   assert.deepEqual(page.state.story.list.map(s => s.id), [written.id]);
@@ -829,10 +835,11 @@ test('every client endpoint exists in the API contract with the same method', ()
 // Objects made inside the page's VM realm compare as plain JSON.
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-// A story as the API returns it, at a given status/revision.
+// A story as the API returns it, at a given status/revision, with the editor's view.
 function storyFixture(patch = {}) {
-  const scenes = [1, 2, 3].map(id => ({ id, narration: `Scene ${id} line one. Line two.`, visual_description: 'Waves.', mood: 'eerie' }));
-  return {
+  const scenes = [1, 2, 3].map(id => ({ id, narration: `Scene ${id} line one. Line two.`, visual_description: 'Waves.', mood: 'eerie', enabled: true, trimStart: 0, trimEnd: null, image: null, voicePreset: null, stylePreset: null, take: 0 }));
+  const sceneInfo = (s) => ({ id: s.id, words: 6, estimatedSeconds: 2.6, voice: 'missing', speechSeconds: null, spokenSeconds: null, wordTimes: [], trimError: null, voicePreset: null, stylePreset: null, thumbnailUrl: null, image: null, preview: { state: 'none', url: null }, error: null, undo: 0 });
+  const story = {
     id: 'sty_1', title: 'The Second Bottle', status: 'draft', revision: 1, createdAt: 1, updatedAt: 1,
     genre: 'mystery', targetSeconds: 30, tone: '', topic: 'a bottle', story: null,
     script: { title: 'The Second Bottle', hook: 'Scene 1 line one.', scenes, estimated_seconds: 30 },
@@ -842,100 +849,113 @@ function storyFixture(patch = {}) {
     renderSettings: { background: { kind: 'bundled', id: 'midnight', name: null, projectId: null }, music: null, captionPreset: 'clean-bold', captions: true, titleCard: 'title' },
     lastRenderId: null,
     usage: { script: { seconds: 4.2, inputTokens: 900, outputTokens: 300, cacheReadTokens: 0, costUsd: 0.03, cached: false }, voice: null, render: null, totalCostUsd: 0.03 },
+    defaults: { voicePreset: null, stylePreset: null }, totalSeconds: 9, preview: { state: 'none', url: null, error: null }, tasks: 0, previewStalled: false,
     ...patch,
   };
+  story.scenes = patch.scenes || story.script.scenes.map(sceneInfo);
+  return story;
 }
-const VOICE = { provider: 'kokoro', voice: 'af_heart', speed: 0.8, durationSec: 31.2, tooLong: false, scenes: [], words: [], timingSources: ['provider'], characters: 300, costUsd: 0, cachedScenes: 0, loudness: { inputLufs: -25, outputLufs: -14.3 }, stale: false };
 
 function storyApi(calls) {
   const record = (name, result) => async (...args) => { calls.push([name, ...args]); return typeof result === 'function' ? result(...args) : result; };
+  let revision = 1;
+  const next = (patch = {}) => storyFixture({ revision: ++revision, ...patch });
   return {
     listStoryGenres: record('genres', { genres: [{ id: 'mystery', label: 'Mystery', defaultTone: 'quiet', moods: [], defaultBackground: 'midnight' }], lengths: [30, 45, 60] }),
-    listStoryVoices: record('voices', { defaultProvider: 'kokoro', providers: [
-      { id: 'kokoro', label: 'Kokoro', available: true, reason: null, speedRange: [0.7, 1.4], defaultSpeed: 0.8, voices: [{ id: 'af_heart', label: 'Heart', description: '' }, { id: 'bm_fable', label: 'Fable', description: '' }] },
-      { id: 'elevenlabs', label: 'ElevenLabs', available: false, reason: 'Set ELEVENLABS_API_KEY.', speedRange: [0.7, 1.2], defaultSpeed: 1, voices: [] },
-    ] }),
-    listStoryAssets: record('assets', { backgrounds: [{ kind: 'bundled', id: 'midnight', label: 'Midnight', description: 'Generated loop' }, { kind: 'library', id: 'prj_1', label: 'Episode', description: 'Your upload' }], music: [], captionPresets: [{ id: 'clean-bold', label: 'Clean Bold' }] }),
+    listStoryPresets: record('presets', { voices: [{ id: 'warm-narrator', label: 'Warm narrator', description: 'Calm', provider: 'kokoro', available: true, reason: null }, { id: 'studio-calm', label: 'Studio calm', description: '', provider: 'elevenlabs', available: false, reason: 'Set ELEVENLABS_API_KEY.' }], styles: [{ id: 'clean', label: 'Clean', description: '', captionPreset: 'clean-bold', motion: 'varied' }] }),
+    listStoryAssets: record('assets', { backgrounds: [{ kind: 'bundled', id: 'midnight', label: 'Midnight', description: 'Generated loop' }, { kind: 'ai', id: 'flux', label: 'AI pictures', description: 'FLUX' }], music: [], captionPresets: [{ id: 'clean-bold', label: 'Clean Bold' }] }),
     createStory: record('create', () => storyFixture()),
-    getStory: record('get', () => storyFixture()),
+    getStory: record('get', () => storyFixture({ revision })),
     listStoryRenders: record('renders', { renders: [] }),
-    updateStoryScript: record('save', (id, body) => storyFixture({ revision: body.revision + 1, script: body.script, scriptSource: 'edited' })),
-    regenerateStoryScript: record('regenerate', (id, body) => storyFixture({ revision: body.revision + 1, warnings: [] })),
-    requestStoryVoice: record('voice', (id, body) => storyFixture({ revision: body.revision + 1, status: 'voicing', voiceJob: { request: { provider: body.provider, voice: body.voice, speed: body.speed }, progress: 0, error: null } })),
-    getStoryVoicePlayback: record('playback', { url: '/v1/story-audio/sty_1?expires=1&signature=s', expiresAt: 1 }),
-    renderStory: record('render', (id, body) => storyFixture({ revision: body.revision + 1, status: 'rendering', voice: VOICE })),
+    updateStoryScene: record('scene', (id, sceneId, body) => {
+      const story = storyFixture();
+      story.script.scenes = story.script.scenes.map(s => (s.id === sceneId ? { ...s, ...body, revision: undefined } : s));
+      return next({ script: story.script });
+    }),
+    updateStorySettings: record('settings', (id, body) => next({ defaults: { voicePreset: body.voicePreset ?? null, stylePreset: null } })),
+    reorderStoryScenes: record('reorder', (id, body) => { const story = storyFixture(); story.script.scenes = body.order.map(i => story.script.scenes.find(s => s.id === i)); return next({ script: story.script }); }),
+    duplicateStoryScene: record('duplicate', () => next()),
+    deleteStoryScene: record('deleteScene', () => next()),
+    undoStoryScene: record('undo', () => next()),
+    regenerateStoryScene: record('regenerateScene', () => next({ status: 'previewing', tasks: 1 })),
+    previewStoryScene: record('preview', () => next({ status: 'previewing', tasks: 1 })),
+    previewStory: record('previewAll', () => next({ status: 'previewing', tasks: 1, preview: { state: 'queued', url: null, error: null } })),
+    sampleStoryVoice: record('sample', { url: '/v1/story-files/sty_1/sample/abc?expires=1&signature=s', expiresAt: 1 }),
+    listStoryImages: record('library', { images: [] }),
+    uploadStoryImage: record('upload', { id: 'img_1', source: 'upload', name: 'a.png', licence: 'own', credit: '', sourceUrl: null, width: 400, height: 600, addedAt: 1, url: '/v1/story-files/sty_1/asset/img_1.png?s' }),
+    regenerateStoryScript: record('regenerate', (id, body) => next({ warnings: [] })),
+    renderStory: record('render', (id, body) => next({ status: 'rendering' })),
     listStories: record('list', { stories: [] }),
   };
 }
 
-test('story tab writes, edits, voices and renders a story with clear step states', async t => {
+async function openedStory(t, patchApi = () => {}) {
   const calls = [];
   const api = storyApi(calls);
+  patchApi(api);
   const page = component({ ...S, createApi: () => api });
   t.after(() => page.componentWillUnmount());
   page.componentDidMount();
   page.setState({ me: session });
   page.newStory();
   await page.loadStoryOptions();
-  let v = page.renderVals();
-  assert.equal(page.state.np.tab, 'story');
-  assert.equal(v.isStoryTab, true);
-  assert.equal(v.story.canCreate, false);  // no topic yet
-  v.story.setForm({ topic: 'a bottle', seconds: 30, tone: '  dry ' });
-  assert.equal(page.renderVals().story.canCreate, true);
-  assert.deepEqual(plain(page.state.story.voiceChoice), { provider: 'kokoro', voice: 'af_heart', speed: 0.8 });  // provider default speed
-
+  page.renderVals().story.setForm({ topic: 'a bottle', seconds: 30 });
   await page.createStory();
-  assert.deepEqual(plain(calls.find(c => c[0] === 'create')[1]), { genre: 'mystery', targetSeconds: 30, tone: 'dry', topic: 'a bottle' });
+  return { page, api, calls };
+}
+
+test('story editor: create, autosave scene and video edits, reorder and render', async t => {
+  const { page, api, calls } = await openedStory(t);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'create')[1]), { genre: 'mystery', targetSeconds: 30, tone: '', topic: 'a bottle' });
   assert.equal(page.state.route, 'story');
-  v = page.renderVals().story;
-  assert.deepEqual(plain(v.steps.map(s => s.state)), ['done', 'current', 'todo']);
-  assert.equal(v.canVoice, true);
-  assert.equal(v.canRender, false);
-  assert.match(v.wordLine, /^18 words · budget 65–75 · about \d+ s$/);
+  let v = page.renderVals().story;
+  assert.deepEqual(plain(v.scenes.map(s => s.id)), [1, 2, 3]);
+  assert.equal(v.selected.id, 1);
   assert.equal(v.costLine, 'Script 4.2 s · $0.0300 — total $0.0300');
+  assert.equal(v.voices.length, 2);
 
-  // Unsaved edits block the voice until saved; saving sends the revision and the draft.
-  v.editScene(1, 'narration', 'A brand new line here.');
+  // Typing is shown at once and saved as one request after a pause, with the revision.
+  v.select(2);
+  v.editScene(2, 'narration', 'A brand new', 5000);
+  page.renderVals().story.editScene(2, 'narration', 'A brand new line here.', 5000);
   v = page.renderVals().story;
-  assert.equal(v.dirty, true);
-  assert.equal(v.canVoice, false);
-  assert.equal(v.steps[0].detail, 'Unsaved changes');
-  await v.saveScript();
-  const saved = calls.find(c => c[0] === 'save');
-  assert.equal(saved[2].revision, 1);
-  assert.equal(saved[2].script.scenes[1].narration, 'A brand new line here.');
-  assert.equal(page.state.story.dirty, false);
+  assert.equal(v.selected.narration, 'A brand new line here.');
+  assert.equal(v.selected.voiceLabel, 'Voice out of date');
+  assert.equal(v.saveLabel, 'Saving…');
+  await page.flushStoryEdits();
+  const saves = calls.filter(c => c[0] === 'scene');
+  assert.equal(saves.length, 1);
+  assert.deepEqual(plain(saves[0].slice(1)), ['sty_1', 2, { revision: 1, narration: 'A brand new line here.' }]);
+  assert.equal(page.renderVals().story.saveLabel, 'All changes saved');
 
-  // Voice: queued, followed while generating, then playable.
-  await page.renderVals().story.generateVoice();
-  assert.deepEqual(plain(calls.find(c => c[0] === 'voice')[2]), { revision: 2, provider: 'kokoro', voice: 'af_heart', speed: 0.8 });
-  assert.equal(page.state.story.current.status, 'voicing');
-  assert.equal(page.renderVals().story.steps[1].detail, 'Generating…');
-  api.getStory = async () => storyFixture({ revision: 4, status: 'voiced', voice: VOICE });
-  await page.reloadStory();
-  await new Promise(resolve => setImmediate(resolve));
+  // Video settings autosave too; reordering sends the new order of ids.
+  page.renderVals().story.editVideo('voicePreset', 'warm-narrator');
+  await page.flushStoryEdits();
+  assert.deepEqual(plain(calls.find(c => c[0] === 'settings')[2]), { revision: 2, voicePreset: 'warm-narrator' });
+  await page.renderVals().story.move(2, -1);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'reorder')[2]), { revision: 3, order: [2, 1, 3] });
+  assert.deepEqual(plain(page.renderVals().story.scenes.map(s => s.id)), [2, 1, 3]);
+  await page.renderVals().story.drop(2, 3);
+  assert.deepEqual(plain(calls.filter(c => c[0] === 'reorder')[1][2].order), [1, 3, 2]);
+
+  // Render final speaks the scenes that need it, with the saved background.
   v = page.renderVals().story;
-  assert.equal(page.state.story.audioUrl, 'http://api.test/v1/story-audio/sty_1?expires=1&signature=s');
-  assert.deepEqual(plain(v.steps.map(s => s.state)), ['done', 'done', 'current']);
-  assert.equal(v.canRender, true);
-
-  // Render with the chosen background, then the result opens Review & publish.
-  v.setRender({ background: { kind: 'library', id: 'prj_1' }, titleCard: 'hook' });
-  await page.renderVals().story.render();
+  assert.equal(v.renderLabel, 'Voice 3 scenes and render');
+  await v.render();
   const rendered = calls.find(c => c[0] === 'render')[2];
-  assert.deepEqual(plain(rendered.background), { kind: 'library', id: 'prj_1' });
-  assert.equal(rendered.titleCard, 'hook');
+  assert.equal(rendered.voiceStale, true);
+  assert.deepEqual(plain(rendered.background), { kind: 'bundled', id: 'midnight' });
+  assert.equal(rendered.titleCard, 'title');
   assert.equal(page.state.story.current.status, 'rendering');
+  assert.equal(page.renderVals().story.jobRunning, true);
+
   const short = { id: 'rnd_1', url: '/v1/rendered/rnd_1?x', downloadUrl: '/v1/rendered/rnd_1?x&download=true', filename: 's.mp4', durationSec: 32, createdAt: 2, expiresAt: 3 };
-  api.getStory = async () => storyFixture({ revision: 6, status: 'rendered', voice: VOICE, lastRenderId: 'rnd_1' });
+  api.getStory = async () => storyFixture({ revision: 9, status: 'rendered', lastRenderId: 'rnd_1' });
   api.listStoryRenders = async () => ({ renders: [short] });
   await page.reloadStory();
   await new Promise(resolve => setImmediate(resolve));
   v = page.renderVals().story;
   assert.equal(v.renders[0].playUrl, 'http://api.test/v1/rendered/rnd_1?x');
-  assert.equal(v.renders[0].url, 'http://api.test/v1/rendered/rnd_1?x');  // Review & publish plays result.url
-  assert.deepEqual(plain(v.steps.map(s => s.state)), ['done', 'done', 'done']);
   api.listSocialAccounts = async () => ({ accounts: [], platforms: [] });
   api.getSocialCopy = async () => ({ copy: {} });
   api.getPublishingHistory = async () => [];
@@ -946,7 +966,38 @@ test('story tab writes, edits, voices and renders a story with clear step states
   assert.equal(page.state.route, 'story');
 });
 
-test('story errors stay on screen and a stale story is reloaded', async t => {
+test('story editor: a stale save is retried once and a rejected edit is explained', async t => {
+  const { page, api, calls } = await openedStory(t);
+  let first = true;
+  const save = api.updateStoryScene;
+  api.updateStoryScene = async (...args) => {
+    if (first) { first = false; calls.push(['scene-stale', ...args]); throw new S.ApiError('STALE_REVISION', 'This story changed in another tab.', 409); }
+    return save(...args);
+  };
+  api.getStory = async () => storyFixture({ revision: 7 });
+  page.renderVals().story.editScene(1, 'mood', 'calm', 5000);
+  await page.flushStoryEdits();
+  const retried = calls.filter(c => c[0] === 'scene');
+  assert.equal(retried.length, 1);
+  assert.deepEqual(plain(retried[0][3]), { revision: 7, mood: 'calm' });
+  assert.equal(page.state.story.saveError, null);
+
+  api.updateStoryScene = async () => { throw new S.ApiError('INVALID_INPUT', 'Keep at least one scene switched on.', 422); };
+  page.renderVals().story.editScene(1, 'enabled', false, 0);
+  await page.flushStoryEdits();
+  const v = page.renderVals().story;
+  assert.equal(v.saveError, 'Keep at least one scene switched on.');
+  assert.equal(v.saveLabel, 'Not saved');
+  assert.equal(v.selected.enabled, true);  // the rejected edit is dropped
+
+  // Shorten and a new script still work from the editor.
+  page.storyState({ current: storyFixture({ revision: 10, warnings: ['It runs about 63 seconds; Shorts must stay under 60.'] }) });
+  assert.equal(page.renderVals().story.canShorten, true);
+  await page.renderVals().story.shorten();
+  assert.deepEqual(plain(calls.filter(c => c[0] === 'regenerate').map(c => c[2])), [{ revision: 10, shorten: true }]);
+});
+
+test('story errors on create stay on screen', async t => {
   const calls = [];
   const api = storyApi(calls);
   const page = component({ ...S, createApi: () => api });
@@ -960,55 +1011,62 @@ test('story errors stay on screen and a stale story is reloaded', async t => {
   assert.equal(page.state.route, 'new');
   assert.match(page.state.story.createError, /rephrase the topic/);
   assert.equal(page.state.story.creating, false);
-
-  await page.openStory('sty_1');
-  api.updateStoryScript = async () => { throw new S.ApiError('STALE_REVISION', 'This story changed in another tab.', 409); };
-  page.renderVals().story.editField('title', 'Mine');
-  let reloaded = 0;
-  api.getStory = async () => { reloaded++; return storyFixture({ revision: 9 }); };
-  await page.renderVals().story.saveScript();
-  assert.match(page.state.story.scriptError, /another tab/);
-  assert.equal(reloaded, 1);
-  assert.equal(page.state.story.draft.title, 'Mine');  // the creator's edit is kept
-  assert.equal(page.state.story.current.revision, 9);
-
-  // Over-length voice offers a one-click shorten.
-  api.getStory = async () => storyFixture({ revision: 10, status: 'voiced', voice: { ...VOICE, durationSec: 63, tooLong: true }, warnings: ['The voiceover runs 63 seconds; Shorts must stay under 60.'] });
-  page.storyState({ dirty: false });
-  await page.reloadStory();
-  const v = page.renderVals().story;
-  assert.equal(v.canShorten, true);
-  await v.shorten();
-  assert.deepEqual(plain(calls.filter(c => c[0] === 'regenerate').map(c => c[2])), [{ revision: 10, shorten: true }]);
 });
 
-test('AI pictures: new-pictures option, drawing progress and scene thumbnails', async t => {
-  const calls = [];
-  const api = storyApi(calls);
-  api.listStoryAssets = async () => ({ backgrounds: [{ kind: 'ai', id: 'flux', label: 'AI pictures', description: 'FLUX.1 schnell (free, runs locally)' }], music: [], captionPresets: [{ id: 'clean-bold', label: 'Clean Bold' }] });
-  api.getStoryImageLinks = async (id) => { calls.push(['links', id]); return { scenes: [{ id: 1, url: '/v1/story-images/sty_1/1?s' }, { id: 2, url: '/v1/story-images/sty_1/2?s' }] }; };
-  const page = component({ ...S, createApi: () => api });
-  t.after(() => page.componentWillUnmount());
-  page.componentDidMount();
-  page.setState({ me: session });
-  api.getStory = async () => storyFixture({ revision: 3, status: 'voiced', voice: VOICE });
-  await page.openStory('sty_1');
-  await page.loadStoryOptions();
+test('story editor: previews, regenerate, undo, delete, samples and image uploads', async t => {
+  const { page, api, calls } = await openedStory(t);
   let v = page.renderVals().story;
-  v.setRender({ background: { kind: 'ai', id: 'flux' }, newImages: true });
-  await page.renderVals().story.render();
-  const body = calls.find(c => c[0] === 'render')[2];
-  assert.deepEqual(plain(body.background), { kind: 'ai', id: 'flux' });
-  assert.equal(body.newImages, true);
-  assert.equal(page.state.story.renderChoice.newImages, false);  // one-off: the next render reuses pictures
-  api.getStory = async () => storyFixture({ revision: 5, status: 'rendering', voice: VOICE, renderJob: { request: null, progress: 0.45, error: null } });
-  await page.reloadStory();
-  assert.equal(page.state.story.current.renderJob.progress, 0.45);
-  const images = { provider: 'flux', variant: 1, scenes: [{ id: 1, prompt: 'A lighthouse.', cached: false }, { id: 2, prompt: 'Rocks.', cached: true }] };
-  api.getStory = async () => storyFixture({ revision: 6, status: 'rendered', voice: VOICE, images, usage: { script: null, voice: null, render: { seconds: 3, costUsd: 0 }, images: { seconds: 120.5, drawn: 1, costUsd: 0 }, totalCostUsd: 0 } });
-  await page.reloadStory();
-  await new Promise(resolve => setImmediate(resolve));
+  await v.preview(1);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'preview').slice(1)), ['sty_1', 1]);
+  assert.equal(page.state.story.current.status, 'previewing');
+  assert.equal(page.renderVals().story.jobRunning, false);  // previews never lock editing
+  assert.ok(page.storyPoller);  // followed until the preview is ready
+
+  await page.renderVals().story.regenerateScene(2);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'regenerateScene').slice(1)), ['sty_1', 2, { revision: 2 }]);
+  await page.renderVals().story.undo(2);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'undo').slice(1)), ['sty_1', 2, { revision: 3 }]);
+  await page.renderVals().story.duplicate(3);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'duplicate').slice(1)), ['sty_1', 3, { revision: 4 }]);
+  vmContextOf(page).window.confirm = () => true;
+  await page.renderVals().story.removeScene(3);
+  // (JSON turns the empty body slot into null.)
+  assert.deepEqual(plain(calls.find(c => c[0] === 'deleteScene').slice(1)), ['sty_1', 3, null, { query: { revision: 5 } }]);
+
+  await page.renderVals().story.sample('warm-narrator', 1);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'sample').slice(1)), ['sty_1', { preset: 'warm-narrator', sceneId: 1 }]);
+  assert.equal(page.state.story.sample.url, 'http://api.test/v1/story-files/sty_1/sample/abc?expires=1&signature=s');
+
+  // Uploading needs a file and the rights confirmation; the image goes on the scene.
   v = page.renderVals().story;
-  assert.deepEqual(plain(v.imageLinks.map(l => l.url)), ['http://api.test/v1/story-images/sty_1/1?s', 'http://api.test/v1/story-images/sty_1/2?s']);
-  assert.match(v.costLine, /^Pictures 120\.5 s · 1 drawn · free · Render 3\.0 s — total free$/);
+  v.select(1);
+  page.renderVals().story.startUpload();
+  const file = { name: 'a.png', type: 'image/png' };
+  page.renderVals().story.setUpload({ file, rights: true, credit: '  Me  ' });
+  await page.renderVals().story.submitUpload();
+  const upload = calls.find(c => c[0] === 'upload');
+  assert.equal(upload[2], file);
+  assert.deepEqual(plain(upload[3]), { query: { licence: 'own', rightsConfirmed: 'true', filename: 'a.png', credit: 'Me', sourceUrl: '' } });
+  await page.flushStoryEdits();
+  assert.deepEqual(plain(calls.filter(c => c[0] === 'scene').at(-1).slice(2)), [1, { revision: calls.filter(c => c[0] === 'scene').at(-1)[3].revision, image: { assetId: 'img_1' } }]);
+  assert.equal(page.state.story.upload, null);
+  page.renderVals().story.openLibrary();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(plain(page.state.story.library), []);
+});
+
+test('story uploads and deletes send query parameters; images go as raw bytes', async () => {
+  const { calls, fetch } = recorder();
+  const api = S.createHttpApi({ baseUrl: 'http://api.test', fetch });
+  await api.signIn({ email: 'maya@example.com', password: 'secret' });
+  const image = new Blob(['png-bytes'], { type: 'image/png' });
+  await api.uploadStoryImage('sty 1', image, { query: { licence: 'cc-by', rightsConfirmed: 'true', credit: 'Ana & co', sourceUrl: '' } });
+  const sent = calls.at(-1);
+  assert.equal(sent.url, 'http://api.test/v1/stories/sty%201/images?licence=cc-by&rightsConfirmed=true&credit=Ana+%26+co');
+  assert.equal(sent.headers['Content-Type'], 'image/png');
+  assert.equal(sent.body, image);
+  await api.deleteStoryScene('sty_1', 3, undefined, { query: { revision: 6 } });
+  assert.equal(calls.at(-1).url, 'http://api.test/v1/stories/sty_1/scenes/3?revision=6');
+  assert.equal(calls.at(-1).method, 'DELETE');
+  assert.equal(calls.at(-1).body, undefined);
 });
