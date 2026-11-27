@@ -132,7 +132,7 @@ Requests use `client.beta.messages.create` with effort `HIGHLIGHT_EFFORT` (defau
 
 ### Changing the model or prompt
 
-- **Model**: set `HIGHLIGHT_MODEL` (default `claude-opus-5-5`; e.g. `claude-sonnet-5-5` is cheaper, `claude-haiku-5-5` cheapest) and restart `make run`. The model name is saved with every analysis run. Add a new model's prices to `PRICES` in `app/llm.py` for cost logging (unknown models log tokens only), and to `FALLBACK_MODELS` only if it accepts server-side fallbacks. Tune `HIGHLIGHT_EFFORT` alongside the model: lower effort is faster and cheaper.
+- **Model**: set `HIGHLIGHT_MODEL` (default `claude-opus-5-5`; e.g. `claude-sonnet-5-5` is cheaper, `claude-haiku-5-5` cheapest) and restart `make run`. The model name is saved with every analysis run. Add a new model's prices to `PRICES` in `app/llm.py` for cost logging (unknown models log tokens only), and to `FALLBACK_MODELS` only if it accepts server-side fallbacks. Tune `HIGHLIGHT_EFFORT` alongside the model: lower effort is faster and cheaper. To use OpenAI instead of Claude, prefix the model with `openai:` (e.g. `HIGHLIGHT_MODEL=openai:gpt-5.5`, or `openai:gpt-5.4-mini` for cheaper); it uses `OPENAI_API_KEY` and the Responses API (`app/llm_openai.py`). Effort `xhigh`/`max` map to OpenAI's `high`, and OpenAI calls log tokens only (no prices).
 - **Prompt**: edit `SYSTEM`, `GUIDANCE`, `RETRY` or `RERANK_SYSTEM` in `app/highlights/prompt.py`, keeping the `{min_seconds}`, `{max_seconds}` and `{count}` placeholders and the output schema in sync with `parse_candidates`. Bump `PROMPT_VERSION`; it is stored with each run (shown as *prompt* in the suggestions footer) so results can be traced to the prompt that produced them.
 - **Clip length / count**: `highlight_min_seconds` / `highlight_max_seconds` in `app/config.py` and `HIGHLIGHT_CANDIDATES`; the prompt and validation both read them.
 - Run `make test` afterwards: `tests/test_highlights.py` covers validation, snapping, retries, windowing, signals and the request shape with a mocked LLM.
@@ -170,7 +170,7 @@ Story Mode turns a topic ("a lighthouse keeper who finds a message in a bottle")
    - Each call logs latency, tokens and cost, and the usage is saved in the document.
    - A script typically takes 10–20 s and about $0.03–0.04 with `claude-opus-5-5` at medium effort. Generation is limited to 6 per creator per minute.
 
-Settings: `STORY_MODEL` (default `claude-opus-5-5`; `demo` writes a canned script offline), `STORY_EFFORT` (default `medium`) and `STORY_FALLBACKS`. They use the same Claude credentials and shared client (`app/llm.py`) as highlight detection.
+Settings: `STORY_MODEL` (default `claude-opus-5-5`; `demo` writes a canned script offline), `STORY_EFFORT` (default `medium`) and `STORY_FALLBACKS`. They use the same credentials and shared client (`app/llm.py`) as highlight detection; `STORY_MODEL=openai:<model>` uses OpenAI the same way.
 
 ### Voiceover
 

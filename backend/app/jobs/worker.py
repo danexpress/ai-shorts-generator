@@ -283,12 +283,15 @@ def main():
     if (
         worker
         and settings.highlight_model != "demo"
+        and not settings.highlight_model.startswith("openai:")
         and not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
     ):
         logger.warning(
             "No ANTHROPIC_API_KEY set: highlight detection will fail unless an `ant auth login` "
             "profile exists. Set the key, or HIGHLIGHT_MODEL=demo to use the demo analyzer."
         )
+    if worker and settings.highlight_model.startswith("openai:") and not settings.openai_api_key:
+        logger.warning("No OPENAI_API_KEY set: highlight detection with OpenAI will fail.")
     running = True
 
     def stop(*args):

@@ -22,7 +22,8 @@ from ..db_models import (
     WorkerHeartbeatRecord,
 )
 from ..errors import ApiError
-from ..llm import ClaudeModel, InvalidOutput, LLMUnavailable
+from ..llm import InvalidOutput, LLMUnavailable
+from ..llm_openai import build_llm
 from ..renderer import ffmpeg_path
 from ..social.accounts import rate_limit
 from ..store import Store, oid
@@ -225,7 +226,8 @@ class StoryService:
         )
 
     def claude(self):
-        return ClaudeModel(
+        return build_llm(
+            self.settings,
             self.settings.story_model,
             self.settings.story_effort,
             self.settings.story_fallbacks,
@@ -263,7 +265,7 @@ class StoryService:
                 logger.warning("Story script rejected twice: %s", exc)
                 raise ApiError(
                     "SCRIPT_FAILED",
-                    "Claude couldn't write a usable script. Try again or rephrase the topic.",
+                    "The AI couldn't write a usable script. Try again or rephrase the topic.",
                     422,
                 )
             used = getattr(llm, "usage", None)
