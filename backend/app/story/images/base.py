@@ -2,7 +2,7 @@
 
 A provider turns one prompt into one portrait image file. Prompts, seeds, caching,
 cost logging and the pan/zoom motion are handled by app/story/scene_images.py and
-visuals.SceneImagesBackground, so a provider only has to draw. See README:
+app/story/pipeline.py, so a provider only has to draw. See README:
 "Adding an image provider".
 """
 

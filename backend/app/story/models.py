@@ -9,7 +9,14 @@ from .genres import GENRES
 
 TargetSeconds = Literal[30, 45, 60]
 StoryStatus = Literal[
-    "draft", "voicing", "voiced", "voice_failed", "rendering", "rendered", "render_failed"
+    "draft",
+    "voicing",
+    "voiced",
+    "voice_failed",
+    "rendering",
+    "rendered",
+    "render_failed",
+    "previewing",
 ]
 TitleCard = Literal["title", "hook", "none"]
 BackgroundKind = Literal["bundled", "folder", "library", "ai"]
@@ -34,11 +41,23 @@ class StoryCreateRequest(RequestModel):
         return self
 
 
+class StorySceneImageRef(BaseModel):
+    assetId: str = Field(max_length=120)
+
+
 class StoryScene(BaseModel):
     id: int
     narration: str = Field(max_length=5000)
     visual_description: str = Field(max_length=5000)
     mood: str = Field(max_length=500)
+    # Scene editor fields (see app/story/scenes.py).
+    enabled: bool = True
+    trimStart: float = 0.0
+    trimEnd: float | None = None
+    image: StorySceneImageRef | None = None
+    voicePreset: str | None = None
+    stylePreset: str | None = None
+    take: int = 0
 
 
 class StoryScript(BaseModel):
@@ -148,6 +167,8 @@ class StoryBackgroundChoice(BaseModel):
 
 class StoryRenderRequest(RequestModel):
     revision: int
+    # Speak scenes whose voice is missing or out of date as part of this render.
+    voiceStale: bool = False
     # Omitted: the last render's background, or the genre's default loop.
     background: StoryBackgroundChoice | None = None
     music: str | None = Field(default=None, max_length=255)
@@ -274,6 +295,91 @@ class StoryGenres(BaseModel):
     lengths: list[int]
 
 
+class StorySummary(BaseModel):
+    id: str
+    title: str
+    status: StoryStatus
+    genre: str
+    targetSeconds: int
+    estimatedSeconds: int
+    createdAt: int
+    updatedAt: int
+
+
+class StoryList(BaseModel):
+    stories: list[StorySummary]
+
+
+class StoryRenderList(BaseModel):
+    renders: list[RenderedClip]
+
+
+# ---------- scene editor ----------
+
+SceneVoiceState = Literal["ready", "stale", "missing", "none"]
+
+
+class StoryDefaults(BaseModel):
+    voicePreset: str | None
+    stylePreset: str | None
+
+
+class StoryWordTime(BaseModel):
+    text: str
+    start: float
+    end: float
+    kept: bool
+
+
+class StoryScenePreview(BaseModel):
+    state: Literal["ready", "queued", "stale", "none"]
+    url: str | None
+
+
+class StoryImageInfo(BaseModel):
+    id: str
+    source: Literal["upload", "ai"]
+    name: str | None
+    licence: str
+    credit: str | None
+    sourceUrl: str | None
+    width: int | None
+    height: int | None
+    addedAt: int | None
+
+
+class StoryLibraryImage(StoryImageInfo):
+    url: str
+
+
+class StoryLibrary(BaseModel):
+    images: list[StoryLibraryImage]
+
+
+class StorySceneInfo(BaseModel):
+    id: int
+    words: int
+    estimatedSeconds: float
+    voice: SceneVoiceState
+    speechSeconds: float | None
+    spokenSeconds: float | None
+    wordTimes: list[StoryWordTime]
+    trimError: str | None
+    voicePreset: str | None
+    stylePreset: str | None
+    thumbnailUrl: str | None
+    image: StoryImageInfo | None
+    preview: StoryScenePreview
+    error: StoryJobError | None
+    undo: int
+
+
+class StoryPreview(BaseModel):
+    state: Literal["ready", "queued", "none"]
+    url: str | None
+    error: StoryJobError | None
+
+
 class Story(BaseModel):
     id: str
     title: str
@@ -298,22 +404,72 @@ class Story(BaseModel):
     lastRenderId: str | None
     usage: StoryUsage
     images: StoryImages | None = None
+    # Scene editor
+    defaults: StoryDefaults
+    scenes: list[StorySceneInfo]
+    totalSeconds: float
+    preview: StoryPreview
+    tasks: int
+    previewStalled: bool
 
 
-class StorySummary(BaseModel):
+class StorySettingsUpdate(RequestModel):
+    revision: int
+    title: str | None = Field(default=None, max_length=100)
+    hook: str | None = Field(default=None, max_length=200)
+    voicePreset: str | None = Field(default=None, max_length=40)
+    stylePreset: str | None = Field(default=None, max_length=40)
+    background: StoryBackgroundChoice | None = None
+    music: str | None = Field(default=None, max_length=255)
+    captionPreset: str | None = Field(default=None, max_length=40)
+    captions: bool | None = None
+    titleCard: TitleCard | None = None
+
+
+class StorySceneUpdate(RequestModel):
+    revision: int
+    narration: str | None = Field(default=None, max_length=1200)
+    visual_description: str | None = Field(default=None, max_length=500)
+    mood: str | None = Field(default=None, max_length=40)
+    enabled: bool | None = None
+    trimStart: float | None = Field(default=None, ge=0, le=600)
+    trimEnd: float | None = Field(default=None, ge=0, le=600)
+    image: StorySceneImageRef | None = None
+    voicePreset: str | None = Field(default=None, max_length=40)
+    stylePreset: str | None = Field(default=None, max_length=40)
+
+
+class StoryRevision(RequestModel):
+    revision: int
+
+
+class StorySceneOrder(RequestModel):
+    revision: int
+    order: list[int] = Field(max_length=40)
+
+
+class StoryVoiceSampleRequest(RequestModel):
+    preset: str = Field(max_length=40)
+    sceneId: int | None = None
+
+
+class StoryVoicePresetItem(BaseModel):
     id: str
-    title: str
-    status: StoryStatus
-    genre: str
-    targetSeconds: int
-    estimatedSeconds: int
-    createdAt: int
-    updatedAt: int
+    label: str
+    description: str
+    provider: str
+    available: bool
+    reason: str | None
 
 
-class StoryList(BaseModel):
-    stories: list[StorySummary]
+class StoryStylePresetItem(BaseModel):
+    id: str
+    label: str
+    description: str
+    captionPreset: str
+    motion: str
 
 
-class StoryRenderList(BaseModel):
-    renders: list[RenderedClip]
+class StoryPresets(BaseModel):
+    voices: list[StoryVoicePresetItem]
+    styles: list[StoryStylePresetItem]

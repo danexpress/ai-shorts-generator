@@ -1,7 +1,5 @@
 import base64
 import json
-import re
-import subprocess
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -10,17 +8,15 @@ import pytest
 from conftest import assert_error
 from test_contract import check
 from test_highlights import FakeLLM
-from test_story_render import FFMPEG, OUTRO, TOPIC, probe
+from test_story_render import TOPIC
 from test_story_script import sized
 from test_story_voice import CountingDemo
 
 from app.llm import Usage
-from app.story import audio, visuals
 from app.story.images import ImageFailed, ImageUnavailable
 from app.story.images.demo import DemoImageProvider
 from app.story.images.flux import FluxProvider
 from app.story.images.openai import OpenAIImageProvider
-from app.story.render import StoryRenderPlan, render_story
 from app.story.scene_images import SUFFIX, generate_scene_images, scene_image_file, scene_prompt
 from app.story.worker import StoryWorker
 
@@ -99,45 +95,6 @@ def test_an_empty_picture_fails_and_leaves_nothing_cached(settings):
 
 
 # ---------- pan/zoom background ----------
-
-
-def test_shots_crossfade_exactly_at_scene_starts():
-    timeline = [{"start": 0.0}, {"start": 3.05}, {"start": 6.15}]
-    chain = visuals.SceneImagesBackground(["a.png", "b.png", "c.png"]).filter(2, 9.8, timeline)
-    assert "[2:v:0]" in chain and "[4:v:0]" in chain  # inputs follow the background's slots
-    assert "xfade=transition=fade:duration=0.500:offset=3.050" in chain
-    assert "xfade=transition=fade:duration=0.500:offset=6.150" in chain
-    frames = [int(n) for n in re.findall(r":d=(\d+):", chain)]
-    assert frames == [round((3.05 + 0.5) * 30), round((3.1 + 0.5) * 30), round(3.65 * 30)]
-    assert "zoompan=z='1+0.12*(on/" in chain and "zoompan=z='1.12-0.12*(on/" in chain
-    assert chain.endswith("[bg]") and visuals.DARKEN in chain
-    single = visuals.SceneImagesBackground(["a.png"]).filter(0, 5, [{"start": 0.0}])
-    assert "xfade" not in single
-
-
-def test_a_picture_background_renders_the_exact_length(settings, tmp_path):
-    images = []
-    for i in range(3):
-        path = tmp_path / f"s{i}.png"
-        DemoImageProvider(settings).generate(f"scene {i}", i, path)
-        images.append(path)
-    voice = tmp_path / "v.wav"
-    audio.write_wav(voice, audio.silence(6.0))
-    timeline = [{"start": 0.0}, {"start": 2.1}, {"start": 4.2}]
-    plan = StoryRenderPlan(
-        visuals.SceneImagesBackground(images), voice, 6.0, [], timeline, None, None, False
-    )
-    render_story(FFMPEG, plan, tmp_path / "out.mp4")
-    duration, info = probe(tmp_path / "out.mp4")
-    assert duration == pytest.approx(6.0 + OUTRO, abs=0.05) and "1080x1920" in info
-    count = subprocess.run(
-        [FFMPEG, "-hide_banner", "-i", str(tmp_path / "out.mp4"), "-map", "0:v", "-f", "null", "-"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stderr
-    frames = int(re.findall(r"frame=\s*(\d+)", count)[-1])
-    assert abs(frames - round((6.0 + OUTRO) * 30)) <= 1  # the encoder cuts at the last frame
 
 
 # ---------- provider adapters ----------

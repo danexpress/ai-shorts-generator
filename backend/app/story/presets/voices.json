@@ -1,0 +1,12 @@
+{
+  "voices": [
+    {"id": "warm-narrator", "label": "Warm narrator", "description": "Female, American, calm and warm", "provider": "kokoro", "voice": "af_heart", "speed": 1.0},
+    {"id": "deep-storyteller", "label": "Deep storyteller", "description": "Male, American, deep and slow", "provider": "kokoro", "voice": "am_fenrir", "speed": 0.95},
+    {"id": "lively-host", "label": "Lively host", "description": "Male, American, upbeat", "provider": "kokoro", "voice": "am_puck", "speed": 1.05},
+    {"id": "british-narrator", "label": "British narrator", "description": "Female, British, clear", "provider": "kokoro", "voice": "bf_emma", "speed": 1.0},
+    {"id": "studio-calm", "label": "Studio calm", "description": "ElevenLabs Rachel, calm female", "provider": "elevenlabs", "voice": "21m00Tcm4TlvDq8ikWAM", "speed": 1.0},
+    {"id": "studio-deep", "label": "Studio deep", "description": "ElevenLabs Adam, deep male", "provider": "elevenlabs", "voice": "pNInz6obpgDQGcFmaJgB", "speed": 1.0},
+    {"id": "demo-low", "label": "Demo low tone", "description": "Offline test tones, no real voice", "provider": "demo", "voice": "low", "speed": 1.0},
+    {"id": "demo-high", "label": "Demo high tone", "description": "Offline test tones, no real voice", "provider": "demo", "voice": "high", "speed": 1.0}
+  ]
+}

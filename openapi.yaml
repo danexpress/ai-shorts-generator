@@ -2189,6 +2189,627 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
       security: []
+  /v1/story-presets:
+    get:
+      tags:
+      - Story
+      summary: Presets
+      description: Voice and visual style presets (defined as JSON; see app/story/presets).
+      operationId: listStoryPresets
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoryPresets'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/stories/{id}/settings:
+    patch:
+      tags:
+      - Story
+      summary: Update Settings
+      description: Title, hook, the video's default voice and style, background, music and captions.
+      operationId: updateStorySettings
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StorySettingsUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/scenes/{scene_id}:
+    patch:
+      tags:
+      - Story
+      summary: Update Scene
+      description: Edit one scene; only the fields sent change. Each edit can be undone.
+      operationId: updateStoryScene
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: scene_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Scene Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StorySceneUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags:
+      - Story
+      summary: Delete Scene
+      operationId: deleteStoryScene
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: scene_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Scene Id
+      - name: revision
+        in: query
+        required: true
+        schema:
+          type: integer
+          title: Revision
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/scenes/{scene_id}/duplicate:
+    post:
+      tags:
+      - Story
+      summary: Duplicate Scene
+      operationId: duplicateStoryScene
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: scene_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Scene Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoryRevision'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/scene-order:
+    put:
+      tags:
+      - Story
+      summary: Reorder Scenes
+      description: Reorder scenes by id. Reordering never re-renders a scene.
+      operationId: reorderStoryScenes
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StorySceneOrder'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/scenes/{scene_id}/undo:
+    post:
+      tags:
+      - Story
+      summary: Undo Scene
+      description: Put back the scene's previous version (text, image and settings).
+      operationId: undoStoryScene
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: scene_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Scene Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoryRevision'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/scenes/{scene_id}/regenerate:
+    post:
+      tags:
+      - Story
+      summary: Regenerate Scene
+      description: A new take of this scene only (voice, AI picture, captions), queued for a preview.
+      operationId: regenerateStoryScene
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: scene_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Scene Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoryRevision'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/scenes/{scene_id}/preview:
+    post:
+      tags:
+      - Story
+      summary: Preview Scene
+      description: Queue a quick low-resolution preview of one scene; poll the story for its link.
+      operationId: previewStoryScene
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: scene_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Scene Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/preview:
+    post:
+      tags:
+      - Story
+      summary: Preview Story
+      description: Queue a quick low-resolution preview of the whole video.
+      operationId: previewStory
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Story'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/voice-sample:
+    post:
+      tags:
+      - Story
+      summary: Voice Sample
+      description: Speak one sentence with a voice preset (the scene's first sentence if given).
+      operationId: sampleStoryVoice
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoryVoiceSampleRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaybackLink'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/stories/{id}/images:
+    get:
+      tags:
+      - Story
+      summary: List Images
+      description: 'The story''s image library: uploads with their licence, and its AI pictures.'
+      operationId: listStoryImages
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoryLibrary'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags:
+      - Story
+      summary: Upload Image
+      description: 'Upload a PNG, JPEG or WebP (the raw bytes as the body, up to 15 MB). You must own
+
+        the image or have a licence for it; the licence and credit are kept with it.'
+      operationId: uploadStoryImage
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: licence
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Licence
+      - name: rightsConfirmed
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Rightsconfirmed
+      - name: filename
+        in: query
+        required: false
+        schema:
+          type: string
+          default: ''
+          title: Filename
+      - name: credit
+        in: query
+        required: false
+        schema:
+          type: string
+          default: ''
+          title: Credit
+      - name: sourceUrl
+        in: query
+        required: false
+        schema:
+          type: string
+          default: ''
+          title: Sourceurl
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoryLibraryImage'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/story-files/{story_id}/{kind}/{name}:
+    get:
+      tags:
+      - Story
+      summary: Stream Story File
+      description: 'Signed links to editor media: library images, AI pictures, previews, samples.'
+      operationId: streamStoryFile
+      parameters:
+      - name: story_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Story Id
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Kind
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Name
+      - name: expires
+        in: query
+        required: true
+        schema:
+          type: integer
+          title: Expires
+      - name: signature
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Signature
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security: []
 components:
   securitySchemes:
     bearerAuth:
@@ -4175,6 +4796,7 @@ components:
           - rendering
           - rendered
           - render_failed
+          - previewing
           title: Status
         revision:
           type: integer
@@ -4241,6 +4863,24 @@ components:
         images:
           $ref: '#/components/schemas/StoryImages'
           nullable: true
+        defaults:
+          $ref: '#/components/schemas/StoryDefaults'
+        scenes:
+          items:
+            $ref: '#/components/schemas/StorySceneInfo'
+          type: array
+          title: Scenes
+        totalSeconds:
+          type: number
+          title: Totalseconds
+        preview:
+          $ref: '#/components/schemas/StoryPreview'
+        tasks:
+          type: integer
+          title: Tasks
+        previewStalled:
+          type: boolean
+          title: Previewstalled
       type: object
       required:
       - id
@@ -4265,6 +4905,12 @@ components:
       - renderSettings
       - lastRenderId
       - usage
+      - defaults
+      - scenes
+      - totalSeconds
+      - preview
+      - tasks
+      - previewStalled
       title: Story
     StoryAsset:
       properties:
@@ -4614,6 +5260,10 @@ components:
         revision:
           type: integer
           title: Revision
+        voiceStale:
+          type: boolean
+          title: Voicestale
+          default: false
         background:
           $ref: '#/components/schemas/StoryBackgroundChoice'
           nullable: true
@@ -4707,6 +5357,33 @@ components:
           type: string
           maxLength: 500
           title: Mood
+        enabled:
+          type: boolean
+          title: Enabled
+          default: true
+        trimStart:
+          type: number
+          title: Trimstart
+          default: 0.0
+        trimEnd:
+          title: Trimend
+          type: number
+          nullable: true
+        image:
+          $ref: '#/components/schemas/StorySceneImageRef'
+          nullable: true
+        voicePreset:
+          title: Voicepreset
+          type: string
+          nullable: true
+        stylePreset:
+          title: Stylepreset
+          type: string
+          nullable: true
+        take:
+          type: integer
+          title: Take
+          default: 0
       type: object
       required:
       - id
@@ -4835,6 +5512,7 @@ components:
           - rendering
           - rendered
           - render_failed
+          - previewing
           title: Status
         genre:
           type: string
@@ -5127,6 +5805,508 @@ components:
       - end
       - scene
       title: StoryWord
+    StoryDefaults:
+      properties:
+        voicePreset:
+          title: Voicepreset
+          type: string
+          nullable: true
+        stylePreset:
+          title: Stylepreset
+          type: string
+          nullable: true
+      type: object
+      required:
+      - voicePreset
+      - stylePreset
+      title: StoryDefaults
+    StoryImageInfo:
+      properties:
+        id:
+          type: string
+          title: Id
+        source:
+          type: string
+          enum:
+          - upload
+          - ai
+          title: Source
+        name:
+          title: Name
+          type: string
+          nullable: true
+        licence:
+          type: string
+          title: Licence
+        credit:
+          title: Credit
+          type: string
+          nullable: true
+        sourceUrl:
+          title: Sourceurl
+          type: string
+          nullable: true
+        width:
+          title: Width
+          type: integer
+          nullable: true
+        height:
+          title: Height
+          type: integer
+          nullable: true
+        addedAt:
+          title: Addedat
+          type: integer
+          nullable: true
+      type: object
+      required:
+      - id
+      - source
+      - name
+      - licence
+      - credit
+      - sourceUrl
+      - width
+      - height
+      - addedAt
+      title: StoryImageInfo
+    StoryLibrary:
+      properties:
+        images:
+          items:
+            $ref: '#/components/schemas/StoryLibraryImage'
+          type: array
+          title: Images
+      type: object
+      required:
+      - images
+      title: StoryLibrary
+    StoryLibraryImage:
+      properties:
+        id:
+          type: string
+          title: Id
+        source:
+          type: string
+          enum:
+          - upload
+          - ai
+          title: Source
+        name:
+          title: Name
+          type: string
+          nullable: true
+        licence:
+          type: string
+          title: Licence
+        credit:
+          title: Credit
+          type: string
+          nullable: true
+        sourceUrl:
+          title: Sourceurl
+          type: string
+          nullable: true
+        width:
+          title: Width
+          type: integer
+          nullable: true
+        height:
+          title: Height
+          type: integer
+          nullable: true
+        addedAt:
+          title: Addedat
+          type: integer
+          nullable: true
+        url:
+          type: string
+          title: Url
+      type: object
+      required:
+      - id
+      - source
+      - name
+      - licence
+      - credit
+      - sourceUrl
+      - width
+      - height
+      - addedAt
+      - url
+      title: StoryLibraryImage
+    StoryPresets:
+      properties:
+        voices:
+          items:
+            $ref: '#/components/schemas/StoryVoicePresetItem'
+          type: array
+          title: Voices
+        styles:
+          items:
+            $ref: '#/components/schemas/StoryStylePresetItem'
+          type: array
+          title: Styles
+      type: object
+      required:
+      - voices
+      - styles
+      title: StoryPresets
+    StoryPreview:
+      properties:
+        state:
+          type: string
+          enum:
+          - ready
+          - queued
+          - none
+          title: State
+        url:
+          title: Url
+          type: string
+          nullable: true
+        error:
+          $ref: '#/components/schemas/StoryJobError'
+          nullable: true
+      type: object
+      required:
+      - state
+      - url
+      - error
+      title: StoryPreview
+    StoryRevision:
+      properties:
+        revision:
+          type: integer
+          title: Revision
+      additionalProperties: false
+      type: object
+      required:
+      - revision
+      title: StoryRevision
+    StorySceneImageRef:
+      properties:
+        assetId:
+          type: string
+          maxLength: 120
+          title: Assetid
+      type: object
+      required:
+      - assetId
+      title: StorySceneImageRef
+    StorySceneInfo:
+      properties:
+        id:
+          type: integer
+          title: Id
+        words:
+          type: integer
+          title: Words
+        estimatedSeconds:
+          type: number
+          title: Estimatedseconds
+        voice:
+          type: string
+          enum:
+          - ready
+          - stale
+          - missing
+          - none
+          title: Voice
+        speechSeconds:
+          title: Speechseconds
+          type: number
+          nullable: true
+        spokenSeconds:
+          title: Spokenseconds
+          type: number
+          nullable: true
+        wordTimes:
+          items:
+            $ref: '#/components/schemas/StoryWordTime'
+          type: array
+          title: Wordtimes
+        trimError:
+          title: Trimerror
+          type: string
+          nullable: true
+        voicePreset:
+          title: Voicepreset
+          type: string
+          nullable: true
+        stylePreset:
+          title: Stylepreset
+          type: string
+          nullable: true
+        thumbnailUrl:
+          title: Thumbnailurl
+          type: string
+          nullable: true
+        image:
+          $ref: '#/components/schemas/StoryImageInfo'
+          nullable: true
+        preview:
+          $ref: '#/components/schemas/StoryScenePreview'
+        error:
+          $ref: '#/components/schemas/StoryJobError'
+          nullable: true
+        undo:
+          type: integer
+          title: Undo
+      type: object
+      required:
+      - id
+      - words
+      - estimatedSeconds
+      - voice
+      - speechSeconds
+      - spokenSeconds
+      - wordTimes
+      - trimError
+      - voicePreset
+      - stylePreset
+      - thumbnailUrl
+      - image
+      - preview
+      - error
+      - undo
+      title: StorySceneInfo
+    StorySceneOrder:
+      properties:
+        revision:
+          type: integer
+          title: Revision
+        order:
+          items:
+            type: integer
+          type: array
+          maxItems: 40
+          title: Order
+      additionalProperties: false
+      type: object
+      required:
+      - revision
+      - order
+      title: StorySceneOrder
+    StoryScenePreview:
+      properties:
+        state:
+          type: string
+          enum:
+          - ready
+          - queued
+          - stale
+          - none
+          title: State
+        url:
+          title: Url
+          type: string
+          nullable: true
+      type: object
+      required:
+      - state
+      - url
+      title: StoryScenePreview
+    StorySceneUpdate:
+      properties:
+        revision:
+          type: integer
+          title: Revision
+        narration:
+          title: Narration
+          type: string
+          maxLength: 1200
+          nullable: true
+        visual_description:
+          title: Visual Description
+          type: string
+          maxLength: 500
+          nullable: true
+        mood:
+          title: Mood
+          type: string
+          maxLength: 40
+          nullable: true
+        enabled:
+          title: Enabled
+          type: boolean
+          nullable: true
+        trimStart:
+          title: Trimstart
+          type: number
+          maximum: 600.0
+          minimum: 0.0
+          nullable: true
+        trimEnd:
+          title: Trimend
+          type: number
+          maximum: 600.0
+          minimum: 0.0
+          nullable: true
+        image:
+          $ref: '#/components/schemas/StorySceneImageRef'
+          nullable: true
+        voicePreset:
+          title: Voicepreset
+          type: string
+          maxLength: 40
+          nullable: true
+        stylePreset:
+          title: Stylepreset
+          type: string
+          maxLength: 40
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - revision
+      title: StorySceneUpdate
+    StorySettingsUpdate:
+      properties:
+        revision:
+          type: integer
+          title: Revision
+        title:
+          title: Title
+          type: string
+          maxLength: 100
+          nullable: true
+        hook:
+          title: Hook
+          type: string
+          maxLength: 200
+          nullable: true
+        voicePreset:
+          title: Voicepreset
+          type: string
+          maxLength: 40
+          nullable: true
+        stylePreset:
+          title: Stylepreset
+          type: string
+          maxLength: 40
+          nullable: true
+        background:
+          $ref: '#/components/schemas/StoryBackgroundChoice'
+          nullable: true
+        music:
+          title: Music
+          type: string
+          maxLength: 255
+          nullable: true
+        captionPreset:
+          title: Captionpreset
+          type: string
+          maxLength: 40
+          nullable: true
+        captions:
+          title: Captions
+          type: boolean
+          nullable: true
+        titleCard:
+          title: Titlecard
+          type: string
+          enum:
+          - title
+          - hook
+          - none
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - revision
+      title: StorySettingsUpdate
+    StoryStylePresetItem:
+      properties:
+        id:
+          type: string
+          title: Id
+        label:
+          type: string
+          title: Label
+        description:
+          type: string
+          title: Description
+        captionPreset:
+          type: string
+          title: Captionpreset
+        motion:
+          type: string
+          title: Motion
+      type: object
+      required:
+      - id
+      - label
+      - description
+      - captionPreset
+      - motion
+      title: StoryStylePresetItem
+    StoryVoicePresetItem:
+      properties:
+        id:
+          type: string
+          title: Id
+        label:
+          type: string
+          title: Label
+        description:
+          type: string
+          title: Description
+        provider:
+          type: string
+          title: Provider
+        available:
+          type: boolean
+          title: Available
+        reason:
+          title: Reason
+          type: string
+          nullable: true
+      type: object
+      required:
+      - id
+      - label
+      - description
+      - provider
+      - available
+      - reason
+      title: StoryVoicePresetItem
+    StoryVoiceSampleRequest:
+      properties:
+        preset:
+          type: string
+          maxLength: 40
+          title: Preset
+        sceneId:
+          title: Sceneid
+          type: integer
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - preset
+      title: StoryVoiceSampleRequest
+    StoryWordTime:
+      properties:
+        text:
+          type: string
+          title: Text
+        start:
+          type: number
+          title: Start
+        end:
+          type: number
+          title: End
+        kept:
+          type: boolean
+          title: Kept
+      type: object
+      required:
+      - text
+      - start
+      - end
+      - kept
+      title: StoryWordTime
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

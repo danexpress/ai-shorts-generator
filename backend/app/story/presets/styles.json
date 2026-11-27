@@ -1,0 +1,10 @@
+{
+  "styles": [
+    {"id": "clean", "label": "Clean", "description": "White bold captions, yellow spoken word, varied slow motion", "captionPreset": "clean-bold", "motion": "varied"},
+    {"id": "creator-pop", "label": "Creator pop", "description": "Uppercase captions that pop in green, slow push in", "captionPreset": "creator-pop", "motion": "push-in"},
+    {"id": "minimal", "label": "Minimal", "description": "Smaller dimmed captions, gentle drift", "captionPreset": "minimal-highlight", "motion": "drift-right"},
+    {"id": "warm-glow", "label": "Warm glow", "description": "Bold captions with an amber spoken word, slow pull out", "captionPreset": "clean-bold", "activeColor": "#FFB020", "motion": "pull-out"},
+    {"id": "noir", "label": "Noir", "description": "Black-weight white captions, no colour highlight, slow drift up", "captionPreset": "creator-pop", "activeColor": "#FFFFFF", "font": "Montserrat-Black.ttf", "motion": "drift-up"},
+    {"id": "still", "label": "Still", "description": "Clean captions over a still picture, no motion", "captionPreset": "clean-bold", "motion": "none"}
+  ]
+}

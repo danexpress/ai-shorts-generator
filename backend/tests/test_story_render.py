@@ -16,8 +16,9 @@ from app.renderer import ffmpeg_path
 from app.social.db_models import RenderContext
 from app.story import audio, visuals
 from app.story.music import bed_gain, music_filter
-from app.story.render import OUTRO, StoryRenderPlan, build_command, render_story, story_duration
-from app.story.titlecard import TITLE_SECONDS, story_captions, with_title_card
+from app.story.pipeline import OUTRO
+from app.story.script import SCENE_PAUSE
+from app.story.titlecard import story_captions, with_title_card
 from app.story.tts.elevenlabs import ElevenLabsProvider
 from app.story.worker import StoryWorker, story_dir
 
@@ -48,12 +49,6 @@ def words(*texts, step=0.5):
 
 
 # ---------- timing, title card and captions ----------
-
-
-def test_duration_adds_an_outro_but_stays_within_60_seconds():
-    assert story_duration(30) == pytest.approx(30 + OUTRO)
-    assert story_duration(59.6) == 60
-    assert story_duration(61) == pytest.approx(61 + OUTRO)  # already over: nothing is cut
 
 
 def test_captions_reuse_the_karaoke_module_and_keep_spoken_fillers():
@@ -110,18 +105,6 @@ def test_music_sits_18_db_under_the_voice_and_swells_after_it(tmp_path):
     assert "afade=t=out:st=39.800:d=1.0" in chain and "atrim=duration=40.800" in chain
 
 
-def test_loop_background_crops_loops_trims_and_darkens(tmp_path):
-    source = visuals.LoopBackground(tmp_path / "clip.mp4", start=2)
-    assert source.inputs()[:4] == ["-stream_loop", "-1", "-ss", "2.000"]
-    chain = source.filter(0, 31.5, [])
-    assert "force_original_aspect_ratio=increase,crop=1080:1920" in chain
-    assert "fps=30,trim=duration=31.500" in chain and visuals.DARKEN in chain
-    assert chain.endswith("[bg]")
-    assert visuals.DARKEN not in visuals.LoopBackground(tmp_path / "x", darken=False).filter(
-        0, 1, []
-    )
-
-
 def test_bundled_loops_are_generated_once(settings, monkeypatch):
     runs = []
     real_run = subprocess.run
@@ -147,58 +130,6 @@ def test_folder_backgrounds_cannot_escape_their_directory(settings, tmp_path):
     for name in ("../secret.mp4", "notes.txt", "missing.mp4"):
         with pytest.raises(Exception, match="no longer available"):
             visuals.resolve(None, custom, "u", {"kind": "folder", "name": name}, FFMPEG)
-
-
-# ---------- the single FFmpeg pass ----------
-
-
-def test_one_command_mixes_background_voice_music_and_captions(tmp_path):
-    plan = StoryRenderPlan(
-        visuals.LoopBackground(tmp_path / "bg.mp4"),
-        tmp_path / "voice.wav",
-        20.0,
-        [],
-        [],
-        "Title",
-        "clean-bold",
-        music=tone_file(tmp_path / "m.wav", 2),
-    )
-    command, duration = build_command(FFMPEG, plan, tmp_path / "out.mp4", "ass=captions.ass")
-    assert duration == pytest.approx(20.8)
-    assert command.count("-i") == 3 and command.count("-stream_loop") == 2
-    graph = command[command.index("-filter_complex") + 1]
-    assert "[bg]ass=captions.ass[v]" in graph and "apad=whole_dur=20.800[voice]" in graph
-    assert "[voice][music]amix=inputs=2:duration=first:normalize=0" in graph
-    for flag in (["-r", "30"], ["-c:v", "libx264"], ["-pix_fmt", "yuv420p"], ["-c:a", "aac"]):
-        position = command.index(flag[0])
-        assert command[position + 1] == flag[1]
-    assert command[command.index("-t") + 1] == "20.800" and "+faststart" in command
-
-
-def test_render_produces_a_1080x1920_30fps_h264_aac_short(settings, tmp_path):
-    voice = tmp_path / "voice.wav"
-    CountingDemo().synthesize("One two three four five six seven", "low", 1.0, voice, {})
-    pcm = audio.decode(FFMPEG, voice)
-    normalized = tmp_path / "voice48.wav"
-    audio.write_wav(normalized, pcm)
-    seconds = audio.seconds(pcm)
-    plan = StoryRenderPlan(
-        visuals.LoopBackground(visuals.bundled_file(settings, FFMPEG, visuals.BUNDLED["dusk"])),
-        normalized,
-        seconds,
-        words("One", "two", "three", "four", "five", "six", "seven", step=0.4),
-        [{"id": 1, "start": 0, "end": seconds}],
-        "The Second Bottle",
-        "clean-bold",
-        music=tone_file(tmp_path / "bed.wav", 1, 220),  # shorter than the video: loops
-    )
-    result = render_story(FFMPEG, plan, tmp_path / "story.mp4")
-    duration, info = probe(tmp_path / "story.mp4")
-    assert duration == pytest.approx(seconds + OUTRO, abs=0.1)
-    assert result["durationSec"] == pytest.approx(seconds + OUTRO, abs=0.01)
-    assert re.search(r"Video: h264.*yuv420p.*1080x1920.*30 fps", info)
-    assert re.search(r"Audio: aac.*48000 Hz, stereo", info)
-    assert result["captions"]["chunks"] and TITLE_SECONDS == 2.0
 
 
 # ---------- render jobs through the API (mocked LLM and TTS) ----------
@@ -284,7 +215,11 @@ def test_end_to_end_story_render_with_mocked_llm_and_tts(
     assert video.status_code == 200 and video.content[4:8] == b"ftyp"
     assert listed[0]["filename"] == "story-the-second-bottle-1080p.mp4"
     duration = listed[0]["durationSec"]
-    assert duration == pytest.approx(done["voice"]["durationSec"] + OUTRO, abs=0.01)
+    # Every scene clip ends with its own pause (so clips don't depend on their position)
+    # and is a whole number of frames: the voice, one more pause, then the outro.
+    scenes = len(done["script"]["scenes"])
+    expected = done["voice"]["durationSec"] + SCENE_PAUSE + OUTRO
+    assert expected - 0.01 <= duration <= expected + scenes / 30 + 0.01
 
     # An ordinary render on a hidden project: exports, publishing copy and history work.
     (render,) = rows(database, RenderRecord)
@@ -412,28 +347,7 @@ def test_story_projects_disappear_with_the_account(client, headers, studio, data
     assert rows(database, RenderRecord) == [] and rows(database, StoryRecord) == []
 
 
-# ---------- robustness: looping, cache pruning, cost tracking ----------
-
-
-def test_a_background_shorter_than_the_voice_loops_to_the_full_length(settings, tmp_path):
-    clip = tmp_path / "one-second.mp4"
-    command = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"]
-    command += ["-i", "testsrc2=s=640x360:d=1:r=30", "-pix_fmt", "yuv420p", str(clip)]
-    subprocess.run(command, check=True)  # landscape, 1 s: cropped to 9:16 and looped
-    voice = tmp_path / "voice.wav"
-    audio.write_wav(voice, audio.silence(3.2))
-    plan = StoryRenderPlan(visuals.LoopBackground(clip), voice, 3.2, [], [], None, None, False)
-    render_story(FFMPEG, plan, tmp_path / "out.mp4")
-    duration, info = probe(tmp_path / "out.mp4")
-    assert duration == pytest.approx(3.2 + OUTRO, abs=0.1) and "1080x1920" in info
-    frames = subprocess.run(
-        [FFMPEG, "-hide_banner", "-i", str(tmp_path / "out.mp4"), "-map", "0:v", "-f", "null", "-"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stderr
-    count = int(re.findall(r"frame=\s*(\d+)", frames)[-1])
-    assert count == pytest.approx((3.2 + OUTRO) * 30, abs=2)  # picture all the way through
+# ---------- robustness: cache pruning, cost tracking ----------
 
 
 def test_cache_entries_unused_for_a_month_are_pruned(settings, clock):
