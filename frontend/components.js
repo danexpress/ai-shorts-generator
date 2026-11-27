@@ -1424,7 +1424,7 @@
       ),
     );
   }
-  function VideoPreview({ url, label = "Video preview", end, start = 0, framing, captions }) {
+  function VideoPreview({ url, label = "Video preview", end, start = 0, framing, captions, seek }) {
     const [failed, setFailed] = root.React.useState(false);
     const [ready, setReady] = root.React.useState(false);
     const videoRef = root.React.useRef(null);
@@ -1432,6 +1432,11 @@
       setFailed(false);
       setReady(false);
     }, [url]);
+    // A clip edge moved: jump to it so the creator sees and hears the change.
+    root.React.useEffect(() => {
+      const video = videoRef.current;
+      if (video && seek && Number.isFinite(seek.at)) video.currentTime = seek.at;
+    }, [seek && seek.n]);
     return h(
       "div",
       { className: "video-preview" + (framing === "crop" ? " is-cropped" : "") },
@@ -1615,6 +1620,115 @@
       ),
     );
   }
+  // Start/end controls for a suggested clip: nudge by a second, or type an exact time.
+  function ClipEdge({ t, edge, label }) {
+    const value = t[edge];
+    const [text, setText] = root.React.useState(String(value));
+    root.React.useEffect(() => setText(String(value)), [value]);
+    const commit = () => {
+      const seconds = Number(text);
+      if (Number.isFinite(seconds) && seconds !== value) t.set(edge, seconds);
+      else setText(String(value));
+    };
+    return h(
+      "div",
+      { className: "clip-edge" },
+      h("span", { className: "small muted" }, label),
+      h(
+        "div",
+        { className: "row clip-edge-row" },
+        h(
+          Button,
+          {
+            small: true,
+            onClick: () => t.nudge(edge, -1),
+            disabled: t.disabled,
+            "aria-label": `${label} 1 second earlier`,
+          },
+          "−1s",
+        ),
+        h(
+          "label",
+          { className: "clip-edge-time" },
+          h("input", {
+            type: "number",
+            inputMode: "decimal",
+            min: 0,
+            step: 0.1,
+            value: text,
+            disabled: t.disabled,
+            "aria-label": `${label} in seconds`,
+            onChange: (e) => setText(e.target.value),
+            onBlur: commit,
+            onKeyDown: (e) => e.key === "Enter" && commit(),
+          }),
+          h("span", { className: "small muted" }, edge === "start" ? t.startLabel : t.endLabel),
+        ),
+        h(
+          Button,
+          {
+            small: true,
+            onClick: () => t.nudge(edge, 1),
+            disabled: t.disabled,
+            "aria-label": `${label} 1 second later`,
+          },
+          "+1s",
+        ),
+      ),
+    );
+  }
+  function ClipLength({ t }) {
+    return h(
+      "section",
+      { className: "stack compact-stack", "aria-label": "Clip length" },
+      h(
+        "div",
+        { className: "row between" },
+        h("h2", null, "Clip length"),
+        h(
+          "span",
+          { className: "tag tag-outline", role: t.saving ? "status" : undefined },
+          t.saving ? `${t.lengthLabel} · saving…` : t.lengthLabel,
+        ),
+      ),
+      h(ClipEdge, { t, edge: "start", label: "Start" }),
+      h(ClipEdge, { t, edge: "end", label: "End" }),
+      t.adjusted &&
+        h(
+          "div",
+          { className: "row between" },
+          h("span", { className: "small muted" }, t.aiLabel),
+          h(
+            Button,
+            { ghost: true, small: true, onClick: t.reset, disabled: t.disabled },
+            "Use AI timing",
+          ),
+        ),
+      !t.adjusted &&
+        h(
+          "p",
+          { className: "small muted" },
+          "Start earlier or end later to keep more of the moment. Captions follow the new length.",
+        ),
+      t.confirm &&
+        h(
+          "div",
+          { className: "notice clip-confirm", role: "alertdialog", "aria-label": "Replace caption edits" },
+          h(
+            "p",
+            { className: "small" },
+            "Changing the length rebuilds the captions from the transcript and replaces your caption edits.",
+          ),
+          h(
+            "div",
+            { className: "row" },
+            h(Button, { small: true, primary: true, onClick: t.confirmReplace }, "Change length"),
+            h(Button, { small: true, ghost: true, onClick: t.cancelReplace }, "Keep my captions"),
+          ),
+        ),
+      t.error && h("div", { className: "notice error", role: "alert" }, t.error),
+    );
+  }
   function Editor({ v }) {
     const pv = v.pv;
     return h(
@@ -1640,6 +1754,7 @@
             label: pv.hook,
             start: pv.start,
             end: pv.end,
+            seek: pv.timing && pv.timing.seek,
             framing: v.captions.framing,
             captions: v.captions.enabled ? v.captions : null,
           }),
@@ -1667,6 +1782,7 @@
             className: "panel editor-controls",
             "aria-label": "Short settings",
           },
+          pv.timing && h(ClipLength, { t: pv.timing }),
           h(
             "section",
             { className: "stack compact-stack" },

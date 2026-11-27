@@ -313,6 +313,15 @@ class CaptionTrackEdit(RequestModel):
     reset: bool = False
 
 
+class ClipTimingEdit(RequestModel):
+    start: float | None = Field(default=None, ge=0)
+    end: float | None = Field(default=None, gt=0)
+    # Restore the AI's suggested start and end.
+    reset: bool = False
+    # Allow rebuilding hand-edited captions for the new range.
+    resetCaptions: bool = False
+
+
 class CaptionStyle(BaseModel):
     font_name: str
     font_size: int
@@ -386,6 +395,9 @@ class Clip(BaseModel):
     tags: list[str]
     # Present when loudness/scene re-ranking (HIGHLIGHT_SIGNALS) adjusted the score.
     signals: ClipSignals | None = None
+    # The AI's original timing, present once the creator has moved start or end.
+    aiStart: float | None = None
+    aiEnd: float | None = None
 
 
 class Clips(BaseModel):
@@ -414,3 +426,8 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorDetail
+
+
+class ClipTiming(BaseModel):
+    clip: Clip
+    captions: CaptionTrack

@@ -2244,3 +2244,33 @@ details[open] > summary {
   background: var(--danger-soft);
   color: var(--danger);
 }
+
+/* Clip length controls in the Short editor */
+.clip-edge {
+  display: grid;
+  gap: 6px;
+}
+.clip-edge-row {
+  gap: 8px;
+  align-items: center;
+}
+.clip-edge-time {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.clip-edge-time input {
+  width: 100%;
+  min-width: 0;
+  max-width: 110px;
+  font-variant-numeric: tabular-nums;
+}
+.clip-confirm {
+  flex-direction: column;
+  gap: 8px;
+}
+.clip-confirm .btn {
+  margin-top: 0;
+}

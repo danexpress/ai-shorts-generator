@@ -1487,6 +1487,37 @@ paths:
         '500': *id007
         '422':
           $ref: '#/components/responses/Error422'
+  /v1/projects/{id}/clips/{clipId}:
+    patch:
+      operationId: adjustClip
+      summary: Move a suggested clip's start or end, or restore the AI's timing
+      tags:
+      - Captions
+      description: Rebuilds the clip's captions from the transcript for the new range. Hand-edited captions are only
+        replaced with resetCaptions (otherwise 409 CAPTIONS_EDITED).
+      parameters:
+      - *id001
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClipTimingEdit'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClipTiming'
+        '401': *id003
+        '404': *id004
+        '409': *id005
+        '410': *id006
+        '500': *id007
+        '422':
+          $ref: '#/components/responses/Error422'
   /v1/auth/options:
     get:
       operationId: getAuthOptions
@@ -3600,8 +3631,17 @@ components:
           minimum: 0
         duration:
           type: number
-          minimum: 15
-          maximum: 90
+          minimum: 3
+          maximum: 180
+          description: 'Seconds; the AI suggests 20-40, creators can adjust to 3-180.'
+        aiStart:
+          type: number
+          minimum: 0
+          description: The AI's suggested start, present once the creator moved start or end.
+        aiEnd:
+          type: number
+          minimum: 0
+          description: The AI's suggested end, present once the creator moved start or end.
         hook:
           type: string
           minLength: 1
@@ -4421,6 +4461,36 @@ components:
           items:
             $ref: '#/components/schemas/CaptionChunk'
           description: Empty when the clip contains no speech.
+    ClipTimingEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        start:
+          type: number
+          minimum: 0
+          nullable: true
+        end:
+          type: number
+          minimum: 0
+          nullable: true
+        reset:
+          type: boolean
+          default: false
+          description: Restore the AI's suggested start and end.
+        resetCaptions:
+          type: boolean
+          default: false
+          description: Allow rebuilding hand-edited captions for the new range.
+    ClipTiming:
+      type: object
+      required:
+      - clip
+      - captions
+      properties:
+        clip:
+          $ref: '#/components/schemas/Clip'
+        captions:
+          $ref: '#/components/schemas/CaptionTrack'
     CaptionTrackEdit:
       type: object
       additionalProperties: false

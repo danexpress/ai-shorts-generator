@@ -322,7 +322,11 @@ test('clip preview uses the selected local video and seeks to the suggested clip
   assert.equal(clip.hasVideo, true);
   assert.equal(clip.videoUrl, 'blob:source-video#t=12,32');
   page.setState({ previewId: 'clip-1' });
-  assert.equal(page.renderVals().pv.videoUrl, 'blob:source-video#t=12,32');
+  // The editor's link keeps only the start, so trimming seeks instead of reloading.
+  const pv = page.renderVals().pv;
+  assert.equal(pv.videoUrl, 'blob:source-video#t=12');
+  assert.equal(pv.start, 12);
+  assert.equal(pv.end, 32);
 });
 
 test('page and HTTP client work with a live isolated FastAPI backend', { timeout: 20000 }, async t => {
@@ -698,6 +702,72 @@ test('editor loads captions, commits text on blur, saves edits before rendering'
   assert.equal(save[3].chunks[0].words[1].text, 'founders');
   assert.equal(JSON.stringify(render), JSON.stringify(['render', 'p1', { clipId: 'c1', resolution: 1080, captions: true, framing: 'fit' }]));
   assert.equal(page.state.captions.dirty, false);
+});
+
+test('clip length: nudges save in order, preview follows, edited captions need a yes, reset restores AI timing', async t => {
+  const calls = [];
+  const edited = { projectId: 'p1', clipId: 'c1', clipStart: 4, clipEnd: 24, preset: 'clean-bold', keepFillers: false, edited: true, stale: false, transcriptRevision: 1,
+    chunks: [{ id: 'c0', start: 4, end: 4.6, words: [{ text: 'Most', start: 4, end: 4.6 }] }] };
+  let resolveFirst;
+  const page = component({ ...S, createApi: () => ({
+    getCaptions: async () => edited,
+    listCaptionPresets: async () => [{ id: 'clean-bold', label: 'Clean Bold', description: '', style: { font_name: 'Montserrat ExtraBold' } }],
+    adjustClip: async (id, clipId, body) => {
+      calls.push(body);
+      if (calls.length === 1) await new Promise((r) => { resolveFirst = r; });
+      if (body.reset) throw new Error('reset is sent as times');
+      const ai = { aiStart: 4, aiEnd: 24 };
+      const back = body.start === 4 && body.end === 24;
+      return { clip: { id: 'c1', rank: 1, start: body.start, end: body.end, duration: body.end - body.start, hook: 'Hook', combined: 80, ...(back ? {} : ai) },
+        captions: { ...edited, edited: false, clipStart: body.start, clipEnd: body.end } };
+    },
+    getClips: async () => ({ clips: [] }), getProjectPlayback: async () => null, getProjectDownloads: async () => [],
+  }) });
+  t.after(() => page.componentWillUnmount());
+  page.componentDidMount();
+  page.setState({ me: session, projectId: 'p1', project: { id: 'p1', durationSec: 60 }, clipsRes: { clips: [{ id: 'c1', rank: 1, start: 4, end: 24, duration: 20, hook: 'Hook', combined: 80 }] } });
+  page.renderVals().clips[0].preview();
+  await new Promise((r) => setImmediate(r));
+  let tm = page.renderVals().pv.timing;
+  assert.equal(tm.lengthLabel, '20.0s');
+  assert.equal(tm.adjusted, false);
+
+  // Hand-edited captions: moving the end asks first and changes nothing until confirmed.
+  tm.nudge('end', 1);
+  tm = page.renderVals().pv.timing;
+  assert.equal(tm.confirm, true);
+  assert.equal(calls.length, 0);
+  tm.cancelReplace();
+  assert.equal(page.renderVals().pv.timing.confirm, false);
+  page.renderVals().pv.timing.nudge('end', 1);
+  page.renderVals().pv.timing.confirmReplace();
+  await new Promise((r) => setImmediate(r));
+  // The preview uses the new end at once and jumps near it.
+  let pv = page.renderVals().pv;
+  assert.equal(pv.end, 25);
+  assert.equal(pv.timing.seek.at, 22);
+  assert.equal(pv.timing.saving, true);
+  // Two more clicks while the first save is in flight: only the newest value is sent next.
+  pv.timing.nudge('end', 1);
+  page.renderVals().pv.timing.nudge('start', -1);
+  assert.equal(page.renderVals().pv.timing.lengthLabel, '23.0s');
+  resolveFirst();
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(JSON.stringify(calls), JSON.stringify([{ start: 4, end: 25, resetCaptions: true }, { start: 3, end: 26, resetCaptions: false }]));
+  pv = page.renderVals().pv;
+  assert.equal(pv.timing.saving, false);
+  assert.equal(pv.timing.adjusted, true);
+  assert.equal(pv.timing.aiLabel, 'AI suggested 0:04.0 – 0:24.0 (20.0s)');
+  assert.equal(page.state.captions.track.edited, false);
+  assert.equal(page.renderVals().clips[0].range, '0:03 – 0:26');
+
+  // Too short is refused locally; typed values work; reset goes back to the AI timing.
+  pv.timing.set('end', 4);
+  assert.equal(page.renderVals().pv.timing.error, 'A clip must be at least 3 seconds long.');
+  page.renderVals().pv.timing.reset();
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ start: 4, end: 24, resetCaptions: false }));
+  assert.equal(page.renderVals().pv.timing.adjusted, false);
 });
 
 test('LLM highlights without sub-scores show one engagement score and signal note', (t) => {

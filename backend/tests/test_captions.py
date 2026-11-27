@@ -367,3 +367,109 @@ def test_render_burns_in_saved_captions_and_exports_srt_and_ass(
         422,
         "INVALID_INPUT",
     )
+
+
+# ---------- clip length ----------
+
+
+def clip_url(project, clip):
+    return f"/v1/projects/{project}/clips/{clip['id']}"
+
+
+def test_creators_can_lengthen_a_clip_and_restore_the_ai_timing(client, headers, clock):
+    project = ready(client, headers, clock)
+    clip = first_clip(client, headers, project)
+    start, end = clip["start"], clip["end"]
+
+    moved = client.patch(
+        clip_url(project, clip), headers=headers, json={"start": start - 2, "end": end + 3}
+    )
+    assert moved.status_code == 200, moved.text
+    body = moved.json()
+    assert body["clip"]["start"] == pytest.approx(start - 2)
+    assert body["clip"]["end"] == pytest.approx(end + 3)
+    assert body["clip"]["duration"] == pytest.approx(end - start + 5)
+    assert (body["clip"]["aiStart"], body["clip"]["aiEnd"]) == (start, end)
+    assert (body["captions"]["clipStart"], body["captions"]["clipEnd"]) == (start - 2, end + 3)
+    # The suggestions list and the caption track both use the new range.
+    listed = first_clip(client, headers, project)
+    assert (listed["start"], listed["end"]) == (start - 2, end + 3)
+    track = client.get(captions_url(project, clip), headers=headers).json()
+    assert track["clipEnd"] == pytest.approx(end + 3)
+
+    restored = client.patch(clip_url(project, clip), headers=headers, json={"reset": True}).json()
+    assert (restored["clip"]["start"], restored["clip"]["end"]) == (start, end)
+    assert "aiStart" not in restored["clip"] and "aiStart" not in first_clip(
+        client, headers, project
+    )
+
+
+def test_clip_length_is_limited_to_the_source_and_shorts_rules(client, headers, clock):
+    project = ready(client, headers, clock)  # a 300-second source
+    clip = first_clip(client, headers, project)
+    url = clip_url(project, clip)
+    clamped = client.patch(url, headers=headers, json={"start": 250, "end": 400}).json()["clip"]
+    assert (clamped["start"], clamped["end"]) == (250, 300)
+    for body in (
+        {"start": 10, "end": 12},
+        {"start": 0, "end": 200},
+        {"start": 50, "end": 40},
+        {"start": 10},
+    ):
+        assert_error(client.patch(url, headers=headers, json=body), 422, "INVALID_INPUT")
+    assert_error(
+        client.patch(f"/v1/projects/{project}/clips/clp_missing", headers=headers, json={}),
+        404,
+        "NOT_FOUND",
+    )
+    stranger = login(client, "jon@example.com")
+    assert_error(client.patch(url, headers=stranger, json={"reset": True}), 404, "NOT_FOUND")
+
+
+def test_moving_a_clip_rebuilds_captions_but_asks_before_replacing_edits(client, headers, clock):
+    project = ready(client, headers, clock)
+    clip = first_clip(client, headers, project)
+    url = captions_url(project, clip)
+    track = client.get(url, headers=headers).json()
+    chunks = copy.deepcopy([{"words": c["words"]} for c in track["chunks"]])
+    chunks[0]["words"][0]["text"] = "Edited"
+    client.patch(url, headers=headers, json={"chunks": chunks, "preset": "creator-pop"})
+
+    longer = {"start": clip["start"], "end": clip["end"] + 2}
+    assert_error(
+        client.patch(clip_url(project, clip), headers=headers, json=longer), 409, "CAPTIONS_EDITED"
+    )
+    assert first_clip(client, headers, project)["end"] == clip["end"]
+    moved = client.patch(
+        clip_url(project, clip), headers=headers, json={**longer, "resetCaptions": True}
+    ).json()
+    assert not moved["captions"]["edited"] and moved["captions"]["preset"] == "creator-pop"
+    assert moved["captions"]["chunks"][0]["words"][0]["text"] != "Edited"
+    # The same range again changes nothing, so it needs no confirmation.
+    again = client.patch(clip_url(project, clip), headers=headers, json=longer)
+    assert again.status_code == 200, again.text
+
+
+def test_renders_use_the_adjusted_clip_length(client, headers, clock, monkeypatch):
+    from app.routers import renders
+
+    project = ready(client, headers, clock)
+    clip = first_clip(client, headers, project)
+    client.patch(
+        clip_url(project, clip),
+        headers=headers,
+        json={"start": clip["start"] + 1, "end": clip["end"] + 4},
+    )
+    seen = {}
+
+    def fake_render(source, destination, start, duration, *args, **kwargs):
+        seen.update(start=start, duration=duration)
+        destination.write_bytes(b"mp4")
+
+    monkeypatch.setattr(renders, "render_short", fake_render)
+    response = client.post(
+        f"/v1/projects/{project}/render", headers=headers, json={"clipId": clip["id"]}
+    )
+    assert response.status_code in (200, 201), response.text
+    assert seen["start"] == pytest.approx(clip["start"] + 1)
+    assert seen["duration"] == pytest.approx(clip["duration"] + 3)

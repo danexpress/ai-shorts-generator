@@ -105,6 +105,7 @@
     ['listCaptionPresets', 'GET', '/v1/caption-presets'],
     ['getCaptions', 'GET', '/v1/projects/{id}/clips/{clipId}/captions'],
     ['saveCaptions', 'PATCH', '/v1/projects/{id}/clips/{clipId}/captions'],
+    ['adjustClip', 'PATCH', '/v1/projects/{id}/clips/{clipId}'],
     ['getSocialCopy', 'GET', '/v1/renders/{id}/social-copy'],
     ['generateSocialCopy', 'POST', '/v1/renders/{id}/social-copy'],
     ['regenerateSocialCopy', 'POST', '/v1/renders/{id}/social-copy/regenerate'],
@@ -946,6 +947,22 @@
     // Captions are derived by the backend from real word timings; the mock only lists styles.
     api.listCaptionPresets = () => op(() => { requireUser(); return clone(CAPTION_PRESETS); });
     api.getCaptions = api.saveCaptions = () => op(() => { requireUser(); throw new ApiError('CAPTIONS_UNAVAILABLE', null, 503); });
+    // Clip timing mirrors the backend's limits (3-180 s, inside the source); no captions here.
+    api.adjustClip = (id, clipId, body) => op(() => {
+      const p = ownProject(requireUser(), id);
+      const clip = db.clips[clipId];
+      if (!clip || clip.runId !== p.currentRunId) throw new ApiError('NOT_FOUND', 'Choose a clip from the current suggestions.', 404);
+      const aiStart = clip.aiStart ?? clip.start, aiEnd = clip.aiEnd ?? clip.end;
+      let start = body.reset ? aiStart : body.start, end = body.reset ? aiEnd : body.end;
+      if (start == null || end == null) throw new ApiError('INVALID_INPUT', 'Send both a start and an end time.', 422);
+      start = Math.round(Math.max(0, start) * 100) / 100; end = Math.round(Math.min(end, p.durationSec || end) * 100) / 100;
+      if (end - start < 3) throw new ApiError('INVALID_INPUT', 'A clip must be at least 3 seconds long.', 422);
+      if (end - start > 180) throw new ApiError('INVALID_INPUT', 'A clip can be at most 180 seconds long.', 422);
+      Object.assign(clip, { start, end, duration: Math.round((end - start) * 100) / 100 });
+      if (start === aiStart && end === aiEnd) { delete clip.aiStart; delete clip.aiEnd; } else Object.assign(clip, { aiStart, aiEnd });
+      const { key, ...view } = clip;
+      return { clip: clone(view), captions: null };
+    });
 
     for (const method of ['getSocialCopy','generateSocialCopy','regenerateSocialCopy','saveSocialCopy','getTikTokCreatorInfo','publishRender','getPublishBatch','retryPublishJob','reschedulePublishBatch','cancelPublishBatch','getPublishingHistory']) api[method] = () => op(() => { requireUser(); throw new ApiError('SOCIAL_UNAVAILABLE', 'Social publishing needs a configured backend.', 503); });
 

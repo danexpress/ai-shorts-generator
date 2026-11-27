@@ -26,6 +26,10 @@ const GOALS = [
   { id: 'viral', label: 'Viral', desc: 'Immediate hooks, surprise, debate-worthy ideas from the source.' },
 ];
 const STATUS_LABEL = { uploading: 'Uploading', transcribing: 'Transcribing', analyzing: 'Analyzing', ready: 'Ready', failed: 'Failed', canceled: 'Canceled', expired: 'Expired', draft: 'Draft' };
+// Where the preview jumps after a clip edge moves: the new start, or the last 3 s before the new end.
+const seekFor = (t, edge, previous) => ({ at: edge === 'end' ? Math.max(t.start, t.end - 3) : t.start, n: ((previous && previous.n) || 0) + 1 });
+// Clip edges to a tenth of a second: 1:05.3
+const fmtTenth = (sec) => { sec = Math.max(0, Math.round(sec * 10) / 10); const m = Math.floor(sec / 60), r = (sec - m * 60).toFixed(1); return m + ':' + r.padStart(4, '0'); };
 const fmt = (sec) => { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; const p = (n) => String(n).padStart(2, '0'); return h ? h + ':' + p(m) + ':' + p(s) : m + ':' + p(s); };
 const fmtDate = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const rel = (t) => { const h = (t - Date.now()) / 3600e3; return h < 48 ? Math.max(1, Math.round(h)) + 'h' : Math.round(h / 24) + ' days'; };
@@ -65,7 +69,7 @@ class Component extends DCLogic {
     previewUrls: {}, pendingPreviewUrl: null, pendingFile: null,
     transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
     renderedClips: [], renderingId: null, resolution: 1080, result: null, renderError: null,
-    captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} }, captionPresets: [], burnCaptions: true, framing: 'crop', captionFiles: {},
+    captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} }, timing: { clipId: null, draft: null, saving: false, error: null, confirm: false, seek: null }, captionPresets: [], burnCaptions: true, framing: 'crop', captionFiles: {},
     publishing: {loading:false, busy:false, error:null, copy:{}, selected:{}, settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}}, history:[], batch:null, creator:null, creatorError:null},
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
@@ -186,6 +190,7 @@ class Component extends DCLogic {
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
       renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], captionFiles: {},
       captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} },
+      timing: { clipId: null, draft: null, saving: false, error: null, confirm: false, seek: null },
       dashboardError: null, clipsError: null, transcriptError: null, usageError: null,
       np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', url: '', rights: false, busy: false },
       regen: { goal: 'educational', instruction: '', avoid: '' }, toast: null, story: storyInitial(),
@@ -647,6 +652,79 @@ class Component extends DCLogic {
     this.saveCaptions({ keepFillers: !track.keepFillers });
   }
 
+  /* clip length: the creator moves a suggested clip's start or end */
+  savedClip(clipId) { return this.state.clipsRes?.clips.find((c) => c.id === clipId) || null; }
+  clipTiming(clipId) {
+    const t = this.state.timing, clip = this.savedClip(clipId);
+    return t.clipId === clipId && t.draft ? t.draft : clip ? { start: clip.start, end: clip.end } : null;
+  }
+  // Moves one edge. The preview follows at once; saving runs in the background, newest value last.
+  setClipEdge(clipId, edge, value) {
+    const current = this.clipTiming(clipId);
+    if (!current || !Number.isFinite(value)) return;
+    const max = this.state.project?.durationSec || Infinity;
+    this.applyClipTiming(clipId, { ...current, [edge]: Math.round(Math.min(Math.max(0, value), max) * 10) / 10 }, edge);
+  }
+  nudgeClip(clipId, edge, delta) {
+    const current = this.clipTiming(clipId);
+    if (current) this.setClipEdge(clipId, edge, current[edge] + delta);
+  }
+  resetClipTiming(clipId) {
+    const clip = this.savedClip(clipId);
+    if (clip && clip.aiStart != null) this.applyClipTiming(clipId, { start: clip.aiStart, end: clip.aiEnd }, 'start');
+  }
+  applyClipTiming(clipId, next, edge) {
+    const fail = (error) => this.setState((s) => ({ timing: { ...s.timing, clipId, error } }));
+    if (next.end - next.start < 3) return fail('A clip must be at least 3 seconds long.');
+    if (next.end - next.start > 180) return fail('A clip can be at most 3 minutes long.');
+    // Rebuilding captions for a new range replaces caption edits: ask first.
+    const cap = this.state.captions, t = this.state.timing;
+    if (cap.clipId === clipId && (cap.dirty || cap.track?.edited) && !(t.clipId === clipId && t.allowCaptionReset)) {
+      return this.setState({ timing: { clipId, draft: null, saving: false, error: null, confirm: { ...next, edge }, seek: t.seek } });
+    }
+    this.setState((s) => ({ timing: { ...s.timing, clipId, draft: next, error: null, confirm: false, seek: seekFor(next, edge, s.timing.seek) } }));
+    this.flushClipTiming(clipId);
+  }
+  confirmClipTiming() {
+    const { confirm, clipId } = this.state.timing;
+    if (!confirm) return;
+    const { edge, ...next } = confirm;
+    this.setState((s) => ({ timing: { ...s.timing, draft: next, confirm: false, allowCaptionReset: true, seek: seekFor(next, edge, s.timing.seek) } }));
+    this.flushClipTiming(clipId);
+  }
+  cancelClipTiming() { this.setState((s) => ({ timing: { ...s.timing, confirm: false } })); }
+  async flushClipTiming(clipId) {
+    await null;
+    if (this.timingBusy) return;
+    const projectId = this.state.projectId;
+    this.timingBusy = true;
+    try {
+      for (;;) {
+        const t = this.state.timing, clip = this.savedClip(clipId);
+        if (t.clipId !== clipId || !t.draft || !clip || this.state.projectId !== projectId) break;
+        if (t.draft.start === clip.start && t.draft.end === clip.end) break;
+        const sent = t.draft;
+        this.setState((s) => ({ timing: { ...s.timing, saving: true } }));
+        const result = await this.api.adjustClip(projectId, clipId, { start: sent.start, end: sent.end, resetCaptions: !!t.allowCaptionReset });
+        if (this.state.projectId !== projectId) break;
+        this.setState((s) => ({
+          clipsRes: s.clipsRes && { ...s.clipsRes, clips: s.clipsRes.clips.map((c) => (c.id === clipId ? result.clip : c)) },
+          captions: result.captions && s.captions.clipId === clipId ? { ...s.captions, track: result.captions, draft: result.captions.chunks, dirty: false, confirmReset: false, texts: {} } : s.captions,
+          // Keep a newer value the creator picked while this one was saving.
+          timing: { ...s.timing, saving: false, allowCaptionReset: false, draft: s.timing.draft === sent ? null : s.timing.draft },
+        }));
+      }
+    } catch (e) {
+      if (!this.handleAuth(e)) {
+        const confirm = e.code === 'CAPTIONS_EDITED' && this.state.timing.draft ? { ...this.state.timing.draft, edge: 'start' } : false;
+        this.setState((s) => ({ timing: { ...s.timing, saving: false, draft: null, confirm, error: confirm ? null : e.message } }));
+      }
+    } finally {
+      this.timingBusy = false;
+      this.setState((s) => (s.timing.saving ? { timing: { ...s.timing, saving: false } } : null));
+    }
+  }
+
   async renderClip(clipId) {
     if (this.state.renderingId) return;
     const projectId = this.state.projectId;
@@ -655,6 +733,10 @@ class Component extends DCLogic {
     // Burn in exactly what the creator sees: save pending caption edits first.
     if (burnCaptions && captions.clipId === clipId && captions.dirty && !(await this.saveCaptions())) {
       this.setState({ renderError: 'Save your caption edits before rendering.' });
+      return;
+    }
+    if (this.state.timing.clipId === clipId && (this.state.timing.draft || this.state.timing.confirm)) {
+      this.setState({ renderError: this.state.timing.confirm ? 'Confirm or cancel the new clip length before rendering.' : 'Saving the new clip length… try again in a moment.' });
       return;
     }
     this.setState({ renderingId: clipId, renderError: null });
@@ -1102,10 +1184,26 @@ class Component extends DCLogic {
       })) : [],
       retry: () => pc && this.loadCaptions(pc.id),
     };
+    const tm = s.timing;
+    const live = pc ? this.clipTiming(pc.id) : null;
+    const timing = pc ? {
+      start: live.start, end: live.end, startLabel: fmtTenth(live.start), endLabel: fmtTenth(live.end),
+      lengthLabel: (Math.round((live.end - live.start) * 10) / 10).toFixed(1) + 's',
+      adjusted: pc.aiStart != null,
+      aiLabel: pc.aiStart != null ? 'AI suggested ' + fmtTenth(pc.aiStart) + ' – ' + fmtTenth(pc.aiEnd) + ' (' + (Math.round((pc.aiEnd - pc.aiStart) * 10) / 10).toFixed(1) + 's)' : '',
+      saving: tm.clipId === pc.id && (tm.saving || !!tm.draft), error: tm.clipId === pc.id ? tm.error : null,
+      confirm: tm.clipId === pc.id && !!tm.confirm, seek: tm.clipId === pc.id ? tm.seek : null,
+      disabled: !!s.renderingId,
+      nudge: (edge, delta) => this.nudgeClip(pc.id, edge, delta),
+      set: (edge, value) => this.setClipEdge(pc.id, edge, value),
+      reset: () => this.resetClipTiming(pc.id),
+      confirmReplace: () => this.confirmClipTiming(), cancelReplace: () => this.cancelClipTiming(),
+    } : null;
     const pv = pc ? {
-      id: pc.id, start: pc.start, end: pc.end, rank: pc.rank, hook: pc.hook, reason: pc.reason, range: fmt(pc.start) + ' – ' + fmt(pc.end), duration: fmt(pc.duration),
-      hasVideo: !!projectPreviewUrl, noVideo: !projectPreviewUrl,
-      videoUrl: projectPreviewUrl ? projectPreviewUrl + '#t=' + pc.start + ',' + pc.end : '',
+      id: pc.id, start: live.start, end: live.end, rank: pc.rank, hook: pc.hook, reason: pc.reason, range: fmt(live.start) + ' – ' + fmt(live.end), duration: fmt(live.end - live.start),
+      hasVideo: !!projectPreviewUrl, noVideo: !projectPreviewUrl, timing,
+      // The URL stays the same while the creator trims, so the player seeks instead of reloading.
+      videoUrl: projectPreviewUrl ? projectPreviewUrl + '#t=' + (pc.aiStart ?? pc.start) : '',
       framing: 'stable center', caption: excerpt.split(' ').slice(0, 3).join(' '),
       excerpt: excerpt || 'Loading transcript…', selectLabel: s.selected[pc.id] ? 'Unselect' : 'Select this clip',
       select: () => { selectClip(pc.id); this.setState({ previewId: null }); },
