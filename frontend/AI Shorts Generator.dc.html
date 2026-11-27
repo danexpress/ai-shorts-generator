@@ -41,7 +41,7 @@ const storyInitial = () => ({
   form: { mode: 'topic', topic: '', story: '', genre: 'mystery', seconds: 45, tone: '' }, creating: false, createError: null,
   list: [], listLoading: false, listError: null,
   currentId: null, current: null, pending: {}, saving: false, saveError: null, busy: null, actionError: null, loadError: null,
-  selectedId: null, renders: [], library: null, libraryOpen: false, upload: null, sample: null,
+  selectedId: null, renders: [], library: null, libraryOpen: false, upload: null, sampleClip: null,
 });
 // "Script 4.2 s · $0.0300 · Voice 11.4 s · 581 chars · Render 3.9 s · Total $0.0300"
 const costLine = (u) => {
@@ -736,7 +736,7 @@ class Component extends DCLogic {
   async openStory(id, story = null) {
     this.go('story');
     this.stopStoryPolling();
-    this.storyState({ currentId: id, current: null, pending: {}, saving: false, saveError: null, busy: null, actionError: null, loadError: null, renders: [], selectedId: null, library: null, libraryOpen: false, upload: null, sample: null });
+    this.storyState({ currentId: id, current: null, pending: {}, saving: false, saveError: null, busy: null, actionError: null, loadError: null, renders: [], selectedId: null, library: null, libraryOpen: false, upload: null, sampleClip: null });
     this.loadStoryOptions();
     if (story) this.showStory(story);
     else await this.reloadStory();
@@ -854,11 +854,11 @@ class Component extends DCLogic {
   async storySample(preset, sceneId) {
     const id = this.state.story.currentId;
     if (!preset || !id) return;
-    this.storyState({ sample: { preset, loading: true, url: null, error: null } });
+    this.storyState({ sampleClip: { preset, loading: true, url: null, error: null } });
     try {
       const link = await this.api.sampleStoryVoice(id, { preset, sceneId: sceneId ?? null });
-      if (id === this.state.story.currentId) this.storyState({ sample: { preset, loading: false, url: this.mediaUrl(link.url), error: null } });
-    } catch (e) { if (!this.handleAuth(e)) this.storyState({ sample: { preset, loading: false, url: null, error: e.message } }); }
+      if (id === this.state.story.currentId) this.storyState({ sampleClip: { preset, loading: false, url: this.mediaUrl(link.url), error: null } });
+    } catch (e) { if (!this.handleAuth(e)) this.storyState({ sampleClip: { preset, loading: false, url: null, error: e.message } }); }
   }
   async loadStoryLibrary() {
     const id = this.state.story.currentId;

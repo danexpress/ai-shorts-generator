@@ -1035,7 +1035,7 @@ test('story editor: previews, regenerate, undo, delete, samples and image upload
 
   await page.renderVals().story.sample('warm-narrator', 1);
   assert.deepEqual(plain(calls.find(c => c[0] === 'sample').slice(1)), ['sty_1', { preset: 'warm-narrator', sceneId: 1 }]);
-  assert.equal(page.state.story.sample.url, 'http://api.test/v1/story-files/sty_1/sample/abc?expires=1&signature=s');
+  assert.equal(page.renderVals().story.sampleClip.url, 'http://api.test/v1/story-files/sty_1/sample/abc?expires=1&signature=s');
 
   // Uploading needs a file and the rights confirmation; the image goes on the scene.
   v = page.renderVals().story;

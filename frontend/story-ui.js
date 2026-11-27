@@ -291,15 +291,16 @@
 
   function SampleButton({ s, preset, sceneId }) {
     const { Button } = UI();
-    const loading = s.sample?.loading && s.sample.preset === preset;
+    const loading = s.sampleClip?.loading && s.sampleClip.preset === preset;
     return h(Button, { small: true, ghost: true, icon: "play", disabled: !preset || loading, onClick: () => s.sample(preset, sceneId), "aria-label": "Play a sample of this voice" }, loading ? "Speaking…" : "Sample");
   }
 
   function SampleResult({ s }) {
-    if (!s.sample) return null;
-    if (s.sample.error) return h(Notice, { kind: "error" }, s.sample.error);
-    if (!s.sample.url) return null;
-    return h("audio", { key: s.sample.url, controls: true, autoPlay: true, src: s.sample.url, className: "story-audio", "aria-label": "Voice sample" });
+    const clip = s.sampleClip;
+    if (!clip) return null;
+    if (clip.error) return h(Notice, { kind: "error" }, clip.error);
+    if (!clip.url) return null;
+    return h("audio", { key: clip.url, controls: true, autoPlay: true, src: clip.url, className: "story-audio", "aria-label": "Voice sample" });
   }
 
   function SceneList({ s }) {
@@ -374,7 +375,7 @@
         h(
           "div",
           { className: "row wrap" },
-          h("label", { className: "check" }, h("input", { type: "checkbox", checked: scene.enabled !== false, disabled: locked, onChange: edit("enabled") }), "On"),
+          h("label", { className: "check" }, h("input", { type: "checkbox", checked: scene.enabled !== false, disabled: locked, onChange: edit("enabled") }), "Include in video"),
           h(Button, { small: true, ghost: true, onClick: () => s.undo(scene.id), disabled: !info.undo || locked || !!s.busy, "aria-label": "Undo the last change to this scene" }, info.undo ? `Undo (${info.undo})` : "Undo"),
           h(Button, { small: true, ghost: true, onClick: () => s.duplicate(scene.id), disabled: locked || !!s.busy }, "Duplicate"),
           h(Button, { small: true, ghost: true, icon: "trash", onClick: () => s.removeScene(scene.id), disabled: locked || !!s.busy || s.scenes.length < 2 }, "Delete"),
