@@ -697,3 +697,14 @@ def test_editor_files_vanish_with_the_story(client, headers, ai_studio, database
     client.delete(f"/v1/stories/{story['id']}", headers=headers)
     assert rows(database, StoryRecord) == []
     assert client.get(added["url"]).status_code == 404
+
+
+def test_a_new_story_starts_with_the_configured_engines_voice(client, headers, ai_studio):
+    llm, _worker, _images = ai_studio
+    from test_story_render import TOPIC
+    from test_story_script import sized
+
+    llm.answers.append(sized(70))
+    story = client.post("/v1/stories", headers=headers, json={**TOPIC, "targetSeconds": 30}).json()
+    assert story["defaults"]["voicePreset"] == "demo-low"  # STORY_TTS_PROVIDER=demo here
+    assert {s["voice"] for s in story["scenes"]} == {"missing"}  # chosen, not yet spoken

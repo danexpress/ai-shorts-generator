@@ -638,6 +638,7 @@
           items: [["title", "Title"], ["hook", "Hook"], ["none", "None"]].map(([id, label]) => ({ id, label, pressed: String(c.titleCard === id), disabled: s.jobRunning || !c.captions, pick: () => s.editVideo("titleCard", id) })),
         }),
       ),
+      !s.canRender && s.noVoice && h(Notice, null, "Choose a voice in the Video panel above to preview and render."),
       s.current.preview?.error && h(Notice, { kind: "error" }, s.current.preview.error.message),
       s.current.previewStalled && h(Stalled),
       rendering && h(Progress, { value: s.current.renderJob.progress, label: s.current.renderJob.progress == null || s.current.renderJob.progress < 0.8 ? `Preparing scenes (voice and pictures)… ${pct(s.current.renderJob.progress)}` : "Joining scenes into your Short…" }),

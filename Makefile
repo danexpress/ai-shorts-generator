@@ -44,7 +44,7 @@ run:
 
 frontend:
 	@echo "Open http://localhost:$(FRONTEND_PORT)"
-	cd "$(BACKEND_DIR)" && $(UV) run --locked python -m http.server "$(FRONTEND_PORT)" --bind 127.0.0.1 --directory "$(FRONTEND_DIR)"
+	cd "$(BACKEND_DIR)" && $(UV) run --locked python scripts/serve_frontend.py "$(FRONTEND_PORT)" "$(FRONTEND_DIR)"
 
 test:
 	cd "$(BACKEND_DIR)" && $(UV) run --locked pytest -q

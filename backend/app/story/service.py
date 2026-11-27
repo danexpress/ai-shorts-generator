@@ -323,6 +323,8 @@ class StoryService:
             "scriptPrompt": written["prompt"],
             "variant": 0,
             "usage": add_cost({}, "script", written["usage"]),
+            # A new story starts with a voice, so it can be previewed and rendered at once.
+            "defaults": {"voicePreset": self.default_voice_preset(), "stylePreset": None},
             # Filled by later steps: voice, scene timings, background, music, style.
             "voice": None,
             "timings": None,
@@ -884,6 +886,12 @@ class StoryService:
             for p in style_presets().values()
         ]
         return {"voices": voices, "styles": styles}
+
+    def default_voice_preset(self) -> str | None:
+        """The first usable preset of the configured voice engine (STORY_TTS_PROVIDER)."""
+        usable = [v for v in self.presets()["voices"] if v["available"]]
+        preferred = [v for v in usable if v["provider"] == self.settings.story_tts_provider]
+        return (preferred or usable or [{"id": None}])[0]["id"]
 
     def check_voices(self, document: dict, may_speak: bool):
         """Before rendering: every scene needs a voice, current unless it may be spoken."""
