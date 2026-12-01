@@ -31,6 +31,7 @@ from .routers import (
 )
 from .social.accounts import AccountService
 from .social.adapters import publishers
+from .social.autopost import AutopostService
 from .social.config import SocialSettings
 from .social.copy import CopyService, SocialCopyGenerator, StructuredCopyModel
 from .social.http import ProviderHTTP
@@ -106,6 +107,9 @@ def create_app(
     )
     app.state.social_publishing = PublishingService(
         database, settings, app.state.social_accounts, clock
+    )
+    app.state.social_autopost = AutopostService(
+        database, app.state.social_publishing, app.state.social_copy, clock
     )
     app.state.story = StoryService(
         database, settings, clock, (lambda: story_model) if story_model else None

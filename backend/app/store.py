@@ -696,8 +696,9 @@ class Store:
                 self.release_job(job)
         # Deleting a project also cancels queued social work and removes private drafts.
         # Published external posts are deliberately not deleted remotely.
-        from .social.db_models import PublishBatch, PublishJob
+        from .social.db_models import AutopostItem, PublishBatch, PublishJob
 
+        self.db.execute(delete(AutopostItem).where(AutopostItem.project_id == p.id))
         batch_ids = select(PublishBatch.id).where(PublishBatch.project_id == p.id)
         self.db.execute(
             update(PublishJob)

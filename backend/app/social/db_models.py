@@ -149,3 +149,41 @@ class SocialRefreshLease(Base):
     )
     owner: Mapped[str] = mapped_column(String(40))
     expires_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class AutopostSettings(Base):
+    """A creator's posting times and the per-platform settings auto-posted Shorts use."""
+
+    __tablename__ = "autopost_settings"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    timezone: Mapped[str] = mapped_column(String(64))
+    slots: Mapped[list] = mapped_column(JSON)  # local "HH:MM" times, sorted
+    platforms: Mapped[list] = mapped_column(JSON)
+    options: Mapped[dict] = mapped_column(JSON)  # {platform: post settings}
+    updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class AutopostItem(Base):
+    """A Short the creator selected for auto-posting, holding its time slot.
+
+    queued -> (copy written) -> scheduled (handed to a PublishBatch) | failed.
+    """
+
+    __tablename__ = "autopost_items"
+    __table_args__ = (UniqueConstraint("user_id", "render_id", name="uq_autopost_render"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    render_id: Mapped[str] = mapped_column(String(40), index=True)
+    project_id: Mapped[str] = mapped_column(String(40), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    slot_at: Mapped[int] = mapped_column(BigInteger, index=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    copy_ready: Mapped[bool] = mapped_column(Boolean, default=False)
+    publish_batch_id: Mapped[str | None] = mapped_column(String(40))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[int] = mapped_column(BigInteger, index=True)
+    error_code: Mapped[str | None] = mapped_column(String(60))
+    error_message_safe: Mapped[str | None] = mapped_column(Text)
+    approved_at: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[int] = mapped_column(BigInteger)

@@ -1493,8 +1493,8 @@ paths:
       summary: Move a suggested clip's start or end, or restore the AI's timing
       tags:
       - Captions
-      description: Rebuilds the clip's captions from the transcript for the new range. Hand-edited captions are only
-        replaced with resetCaptions (otherwise 409 CAPTIONS_EDITED).
+      description: Rebuilds the clip's captions from the transcript for the new range. Hand-edited captions are
+        only replaced with resetCaptions (otherwise 409 CAPTIONS_EDITED).
       parameters:
       - *id001
       - *id002
@@ -2841,6 +2841,170 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
       security: []
+  /v1/autopost:
+    get:
+      tags:
+      - Social publishing
+      summary: Autopost
+      description: Posting times, queued Shorts with their posts, and Shorts that can be queued.
+      operationId: getAutopost
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutopostView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/autopost/settings:
+    put:
+      tags:
+      - Social publishing
+      summary: Autopost Settings
+      description: Changes apply to Shorts not yet handed to publishing; queued times stay.
+      operationId: saveAutopostSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutopostSettingsBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutopostView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/autopost/items:
+    post:
+      tags:
+      - Social publishing
+      summary: Autopost Enqueue
+      description: Approve the selected Shorts for auto-posting; each takes the next free time slot.
+      operationId: queueAutopost
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutopostEnqueue'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutopostView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/autopost/items/{id}:
+    delete:
+      tags:
+      - Social publishing
+      summary: Autopost Remove
+      operationId: removeAutopostItem
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutopostView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/autopost/items/{id}/retry:
+    post:
+      tags:
+      - Social publishing
+      summary: Autopost Retry
+      operationId: retryAutopostItem
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutopostView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -3633,7 +3797,7 @@ components:
           type: number
           minimum: 3
           maximum: 180
-          description: 'Seconds; the AI suggests 20-40, creators can adjust to 3-180.'
+          description: Seconds; the AI suggests 20-40, creators can adjust to 3-180.
         aiStart:
           type: number
           minimum: 0
@@ -6377,6 +6541,236 @@ components:
       - end
       - kept
       title: StoryWordTime
+    AutopostCandidate:
+      properties:
+        render_id:
+          type: string
+          title: Render Id
+        title:
+          type: string
+          title: Title
+        project_name:
+          type: string
+          title: Project Name
+        resolution:
+          type: integer
+          title: Resolution
+        duration_sec:
+          type: number
+          title: Duration Sec
+        created_at:
+          type: integer
+          title: Created At
+        expires_at:
+          type: integer
+          title: Expires At
+      type: object
+      required:
+      - render_id
+      - title
+      - project_name
+      - resolution
+      - duration_sec
+      - created_at
+      - expires_at
+      title: AutopostCandidate
+    AutopostEnqueue:
+      properties:
+        render_ids:
+          items:
+            type: string
+          type: array
+          maxItems: 50
+          minItems: 1
+          title: Render Ids
+        approved:
+          type: boolean
+          title: Approved
+      additionalProperties: false
+      type: object
+      required:
+      - render_ids
+      - approved
+      title: AutopostEnqueue
+    AutopostInstagram:
+      properties:
+        share_to_feed:
+          type: boolean
+          title: Share To Feed
+          default: true
+      additionalProperties: false
+      type: object
+      title: AutopostInstagram
+    AutopostItemView:
+      properties:
+        id:
+          type: string
+          title: Id
+        render_id:
+          type: string
+          title: Render Id
+        title:
+          type: string
+          title: Title
+        slot_at:
+          type: integer
+          title: Slot At
+        status:
+          type: string
+          enum:
+          - queued
+          - scheduled
+          - failed
+          title: Status
+        copy_ready:
+          type: boolean
+          title: Copy Ready
+        error_code:
+          title: Error Code
+          type: string
+          nullable: true
+        error_message_safe:
+          title: Error Message Safe
+          type: string
+          nullable: true
+        created_at:
+          type: integer
+          title: Created At
+        batch:
+          allOf:
+          - $ref: '#/components/schemas/SocialPublishBatchView'
+          nullable: true
+      type: object
+      required:
+      - id
+      - render_id
+      - title
+      - slot_at
+      - status
+      - copy_ready
+      - error_code
+      - error_message_safe
+      - created_at
+      title: AutopostItemView
+    AutopostSettingsBody:
+      properties:
+        timezone:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Timezone
+        slots:
+          items:
+            type: string
+          type: array
+          maxItems: 12
+          minItems: 1
+          title: Slots
+        platforms:
+          items:
+            type: string
+            enum:
+            - youtube
+            - tiktok
+            - x
+            - instagram
+          type: array
+          maxItems: 4
+          minItems: 1
+          title: Platforms
+        youtube:
+          $ref: '#/components/schemas/AutopostYouTube'
+        tiktok:
+          allOf:
+          - $ref: '#/components/schemas/AutopostTikTok'
+          nullable: true
+        instagram:
+          $ref: '#/components/schemas/AutopostInstagram'
+      additionalProperties: false
+      type: object
+      required:
+      - timezone
+      - slots
+      - platforms
+      title: AutopostSettingsBody
+    AutopostTikTok:
+      properties:
+        privacy:
+          type: string
+          enum:
+          - PUBLIC_TO_EVERYONE
+          - MUTUAL_FOLLOW_FRIENDS
+          - FOLLOWER_OF_CREATOR
+          - SELF_ONLY
+          title: Privacy
+        allow_comment:
+          type: boolean
+          title: Allow Comment
+          default: false
+        allow_duet:
+          type: boolean
+          title: Allow Duet
+          default: false
+        allow_stitch:
+          type: boolean
+          title: Allow Stitch
+          default: false
+        is_aigc:
+          type: boolean
+          title: Is Aigc
+          default: false
+        consent:
+          type: boolean
+          title: Consent
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - privacy
+      title: AutopostTikTok
+    AutopostView:
+      properties:
+        settings:
+          allOf:
+          - $ref: '#/components/schemas/AutopostSettingsBody'
+          nullable: true
+        items:
+          items:
+            $ref: '#/components/schemas/AutopostItemView'
+          type: array
+          title: Items
+        candidates:
+          items:
+            $ref: '#/components/schemas/AutopostCandidate'
+          type: array
+          title: Candidates
+      type: object
+      required:
+      - settings
+      - items
+      - candidates
+      title: AutopostView
+    AutopostYouTube:
+      properties:
+        visibility:
+          type: string
+          enum:
+          - public
+          - unlisted
+          - private
+          title: Visibility
+          default: public
+        made_for_kids:
+          type: boolean
+          title: Made For Kids
+          default: false
+        contains_synthetic_media:
+          type: boolean
+          title: Contains Synthetic Media
+          default: false
+      additionalProperties: false
+      type: object
+      title: AutopostYouTube
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

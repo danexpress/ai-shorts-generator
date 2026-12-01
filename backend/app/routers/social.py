@@ -15,6 +15,9 @@ from ..social.adapters.base import ProviderError
 from ..social.copy import owned_render
 from ..social.db_models import SocialAccount, SocialCopy
 from ..social.models import (
+    AutopostEnqueue,
+    AutopostSettingsBody,
+    AutopostView,
     SocialAccountsView,
     SocialConnectView,
     SocialCopySave,
@@ -257,3 +260,38 @@ def save_copy(id: str, body: SocialCopySave, request: Request, user: SocialUser)
                 db.add(record)
             record.content, record.model, record.updated_at = content, "creator-edited", now
     return service.get(user, id)
+
+
+# ---------- Auto-posting queue ----------
+
+
+@router.get("/autopost", response_model=AutopostView, operation_id="getAutopost")
+def autopost(request: Request, user: SocialUser):
+    """Posting times, queued Shorts with their posts, and Shorts that can be queued."""
+    return request.app.state.social_autopost.view(user)
+
+
+@router.put("/autopost/settings", response_model=AutopostView, operation_id="saveAutopostSettings")
+def autopost_settings(body: AutopostSettingsBody, request: Request, user: SocialUser):
+    """Changes apply to Shorts not yet handed to publishing; queued times stay."""
+    return request.app.state.social_autopost.save_settings(user, body)
+
+
+@router.post("/autopost/items", response_model=AutopostView, operation_id="queueAutopost")
+def autopost_enqueue(body: AutopostEnqueue, request: Request, user: SocialUser):
+    """Approve the selected Shorts for auto-posting; each takes the next free time slot."""
+    return request.app.state.social_autopost.enqueue(user, body.render_ids)
+
+
+@router.delete(
+    "/autopost/items/{id}", response_model=AutopostView, operation_id="removeAutopostItem"
+)
+def autopost_remove(id: str, request: Request, user: SocialUser):
+    return request.app.state.social_autopost.remove(user, id)
+
+
+@router.post(
+    "/autopost/items/{id}/retry", response_model=AutopostView, operation_id="retryAutopostItem"
+)
+def autopost_retry(id: str, request: Request, user: SocialUser):
+    return request.app.state.social_autopost.retry(user, id)
