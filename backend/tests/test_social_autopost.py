@@ -225,3 +225,12 @@ def test_next_slots_use_local_time_and_skip_taken_times():
         ms("2026-11-02T02:00:00-08:00"),  # 09:00 today is taken
         ms("2026-11-02T09:00:00-08:00"),
     ]
+
+
+def test_queue_links_each_short_to_its_video(client, headers, app, render, publishing):
+    setup(client, headers, app)
+    candidate = client.get("/v1/autopost", headers=headers).json()["candidates"][0]
+    assert candidate["url"].startswith(f"/v1/rendered/{render}?expires=")
+    assert client.get(candidate["url"]).status_code == 200
+    item = queue(client, headers, [render]).json()["items"][0]
+    assert item["url"].startswith(f"/v1/rendered/{render}?expires=")

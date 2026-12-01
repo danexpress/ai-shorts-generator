@@ -373,6 +373,7 @@ class AutopostItemView(BaseModel):
     error_message_safe: str | None
     created_at: int
     batch: SocialPublishBatchView | None = None
+    url: str | None = None  # signed preview link while the render exists
 
 
 class AutopostCandidate(BaseModel):
@@ -383,6 +384,7 @@ class AutopostCandidate(BaseModel):
     duration_sec: float
     created_at: int
     expires_at: int
+    url: str | None = None
 
 
 class AutopostView(BaseModel):

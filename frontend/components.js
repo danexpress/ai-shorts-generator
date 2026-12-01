@@ -177,6 +177,7 @@
       ["new", "New Project", "plus"],
       ["projects", "Projects", "folder"],
       ["stories", "Stories", "spark"],
+      ["autopost", "Posting queue", "clock"],
       ["usage", "Usage", "usage"],
       ["settings", "Settings", "settings"],
     ];
@@ -2641,6 +2642,7 @@
       usage: Usage,
       settings: Settings,
       socialAccounts: root.ShortsSocialUI.SocialAccounts,
+      autopost: root.ShortsSocialUI.Autopost,
       stories: root.ShortsStoryUI.StoryList,
       story: root.ShortsStoryUI.StoryEditor,
     };

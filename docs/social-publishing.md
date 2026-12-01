@@ -124,6 +124,22 @@ Keep `DATABASE_URL`, `MEDIA_DIR`, the encryption keys, credentials, flags and pu
 
 The API is documented in [`openapi.yaml`](../openapi.yaml). `POST /v1/renders/{id}/publish` needs `approved: true` and an `Idempotency-Key`. It returns **202** with a batch at once and never uploads inside the request. Sending the same key again returns the same batch; changed content needs a new key.
 
+### Auto-posting queue
+
+**Posting queue** in the sidebar posts Shorts you pick without opening each one. It runs in the same worker (`make worker`).
+
+1. **Posting settings:** your daily posting times (for example 09:00, 13:00, 18:00), your time zone, and the platforms to post to. Each platform has fixed settings: YouTube visibility, made-for-kids and synthetic-content flags; TikTok visibility (no default, the creator picks), comment/Duet/Stitch, the AI-content label and the Music Usage Confirmation; Instagram's feed option. X needs no settings.
+2. **Add Shorts:** tick rendered Shorts (not yet published or queued) and confirm *Post these Shorts automatically… I own these videos or have the rights to post them*. That one approval covers the transcript check and posting with AI-written copy. Each Short takes the next free time slot, at least 20 minutes ahead, skipping times already used by queued Shorts or posts you scheduled by hand. The render is kept until a day after its slot.
+3. **Captions:** the worker writes the missing platform copy right away. Copy you already saved is kept. *Edit captions* opens Review & publish for that Short, and edits count until the hand-off.
+4. **Hand-off:** 15 minutes before its slot the Short becomes a normal scheduled publishing batch (Idempotency-Key `autopost-<item id>`). From then on, retries, quotas, status, links and *Retry* work as described below. A slot missed while the worker was down posts at once.
+5. **Problems:** a missing connection, missing copy or a rejected request marks the Short *Failed* with the reason. Model errors and rate limits retry up to 4 times first. *Retry* re-queues it, taking the next free slot if its time has passed. *Remove* cancels posts that haven't started; Shorts already posting can't be removed.
+
+Changing posting settings affects Shorts not yet handed off; queued times stay. Deleting a project removes its queued Shorts.
+
+API: `GET /v1/autopost`, `PUT /v1/autopost/settings`, `POST /v1/autopost/items` (`{render_ids, approved: true}`), `DELETE /v1/autopost/items/{id}`, `POST /v1/autopost/items/{id}/retry`.
+
+> TikTok's Content Posting API guidelines expect the creator to choose visibility and consent for each post. Auto-posting asks once in the queue settings, which TikTok's audit may not accept. Until the app passes the audit, TikTok only allows private (`SELF_ONLY`) posts anyway.
+
 ## 5. How publishing works
 
 - **Jobs:** one job per render, platform and account, so a Short can't be posted twice to the same account. Each job advances one step at a time and saves an encrypted checkpoint between steps (for example after each upload chunk), so a restarted worker carries on where it left off.

@@ -36,6 +36,8 @@ const rel = (t) => { const h = (t - Date.now()) / 3600e3; return h < 48 ? Math.m
 const parseAvoid = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 // Social platforms in display order (matches the backend's PLATFORMS).
 const PLATFORMS = ['youtube', 'tiktok', 'x', 'instagram'];
+// Auto-posting queue: the empty state, also used on sign-out.
+const AUTOPOST_EMPTY = () => ({ loading: false, error: null, busy: false, data: null, form: null, selected: {}, approved: false, creator: null });
 const idem = () => 'idem_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
 // Story Mode: editor state lives here; story-ui.js only renders it.
 // Jobs that lock editing; "previewing" (queued scene previews) never does.
@@ -72,6 +74,7 @@ class Component extends DCLogic {
     captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} }, timing: { clipId: null, draft: null, saving: false, error: null, confirm: false, seek: null }, captionPresets: [], burnCaptions: true, framing: 'crop', captionFiles: {},
     publishing: {loading:false, busy:false, error:null, copy:{}, selected:{}, settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}}, history:[], batch:null, creator:null, creatorError:null},
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
+    autopost: AUTOPOST_EMPTY(),
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
     transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [],
     np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', url: '', rights: false, busy: false },
@@ -103,7 +106,7 @@ class Component extends DCLogic {
     };
     return boot();
   }
-  componentWillUnmount() { window.removeEventListener?.('message', this.socialListener); clearInterval(this.socialPopupTimer); clearTimeout(this.publishTimer); this.disposed = true; this.sessionRequest = (this.sessionRequest || 0) + 1; clearTimeout(this.bootTimer); this.stopPolling(); this.stopStoryPolling(); clearTimeout(this.toastTimer); this.releasePreviewUrls(); }
+  componentWillUnmount() { clearTimeout(this.autopostTimer); window.removeEventListener?.('message', this.socialListener); clearInterval(this.socialPopupTimer); clearTimeout(this.publishTimer); this.disposed = true; this.sessionRequest = (this.sessionRequest || 0) + 1; clearTimeout(this.bootTimer); this.stopPolling(); this.stopStoryPolling(); clearTimeout(this.toastTimer); this.releasePreviewUrls(); }
 
   // Google sign-in returns to the app with ?auth_error=<code> on failure; never tokens.
   takeAuthError() {
@@ -179,13 +182,14 @@ class Component extends DCLogic {
   resetSession(message = null) {
     this.sessionRequest = (this.sessionRequest || 0) + 1;
     this.publishKey = null;
-    clearTimeout(this.publishTimer); clearInterval(this.socialPopupTimer); this.publishVersion = (this.publishVersion || 0) + 1;
+    clearTimeout(this.publishTimer); clearTimeout(this.autopostTimer); clearInterval(this.socialPopupTimer); this.publishVersion = (this.publishVersion || 0) + 1;
     this.probeVersion = (this.probeVersion || 0) + 1;
     this.stopPolling(); this.stopStoryPolling(); this.storyOptionsLoaded = false;
     this.releasePreviewUrls();
     this.setState({ route: 'login', bootError: null, me: null, loginPassword: '', loginError: message,
       publishing: {loading:false,busy:false,error:null,copy:{},selected:{},settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}},history:[],batch:null,creator:null,creatorError:null},
       social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
+      autopost: AUTOPOST_EMPTY(),
       projects: [], projectId: null, project: null, status: null, uploading: false, uploadPct: 0,
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
       renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], captionFiles: {},
@@ -247,12 +251,13 @@ class Component extends DCLogic {
     finally { this.setState({ dashboardLoading: false }); }
   }
   go(route) {
-    this.stopPolling(); clearTimeout(this.publishTimer); this.stopStoryPolling();
+    this.stopPolling(); clearTimeout(this.publishTimer); clearTimeout(this.autopostTimer); this.stopStoryPolling();
     this.setState({ route, previewId: null });
     if (route === 'stories') this.loadStories();
     if (route === 'dashboard' || route === 'projects') this.loadDashboard();
     if (route === 'usage') this.loadUsage();
     if (route === 'socialAccounts') this.loadSocialAccounts();
+    if (route === 'autopost') this.loadAutopost();
   }
   async loadSocialAccounts() {
     const epoch = this.sessionRequest;
@@ -412,6 +417,74 @@ class Component extends DCLogic {
     catch(e) { if(version===this.publishVersion&&!this.handleAuth(e)) this.setState(s=>({publishing:{...s.publishing,error:e.message}})); }
     finally { if(version===this.publishVersion) this.setState(s=>({publishing:{...s.publishing,busy:false}})); }
   }
+  // ---------- Auto-posting queue ----------
+  autopostForm(settings, social) {
+    if (settings) return JSON.parse(JSON.stringify({ tiktok: { privacy: '', allow_comment: false, allow_duet: false, allow_stitch: false, is_aigc: false, consent: false }, ...settings, tiktok: settings.tiktok || { privacy: '', allow_comment: false, allow_duet: false, allow_stitch: false, is_aigc: false, consent: false } }));
+    const connected = (social.accounts || []).filter(a => a.status === 'connected').map(a => a.platform);
+    let timezone = 'UTC';
+    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (_) {}
+    return {
+      timezone, slots: ['09:00', '13:00', '18:00'],
+      platforms: ['youtube', 'tiktok', 'x'].filter(p => connected.includes(p)),
+      youtube: { visibility: (social.platforms || []).find(p => p.platform === 'youtube')?.private_only ? 'private' : 'public', made_for_kids: false, contains_synthetic_media: false },
+      tiktok: { privacy: '', allow_comment: false, allow_duet: false, allow_stitch: false, is_aigc: false, consent: false },
+      instagram: { share_to_feed: true },
+    };
+  }
+  async loadAutopost(quiet = false) {
+    clearTimeout(this.autopostTimer);
+    const epoch = this.sessionRequest;
+    if (!quiet) this.setState(s => ({ autopost: { ...s.autopost, loading: true, error: null } }));
+    try {
+      const [data, social] = await Promise.all([this.api.getAutopost(), this.api.listSocialAccounts()]);
+      if (epoch !== this.sessionRequest || this.disposed || this.state.route !== 'autopost') return;
+      this.setState(s => {
+        const ids = new Set(data.candidates.map(c => c.render_id));
+        const selected = Object.fromEntries(Object.entries(s.autopost.selected).filter(([id, on]) => on && ids.has(id)));
+        // Keep unsaved edits on background refreshes.
+        const form = quiet && s.autopost.form ? s.autopost.form : this.autopostForm(data.settings, social);
+        return { social: { ...s.social, ...social }, autopost: { ...s.autopost, loading: false, data, form, selected, dirty: quiet ? s.autopost.dirty : !data.settings } };
+      });
+      if (!quiet && social.accounts.some(a => a.platform === 'tiktok' && a.status === 'connected')) {
+        this.api.getTikTokCreatorInfo().then(creator => { if (epoch === this.sessionRequest) this.setState(s => ({ autopost: { ...s.autopost, creator } })); }).catch(() => {});
+      }
+    } catch (e) {
+      if (epoch === this.sessionRequest && !this.handleAuth(e)) this.setState(s => ({ autopost: { ...s.autopost, loading: false, error: e.message } }));
+    }
+    // Shorts move through the queue in the background: refresh while this page is open.
+    if (epoch === this.sessionRequest && !this.disposed && this.state.route === 'autopost') this.autopostTimer = setTimeout(() => this.loadAutopost(true), 20000);
+  }
+  editAutopost(patch) { this.setState(s => ({ autopost: { ...s.autopost, form: { ...s.autopost.form, ...patch }, dirty: true, error: null } })); }
+  async autopostAction(call, success) {
+    if (this.state.autopost.busy) return;
+    const epoch = this.sessionRequest;
+    this.setState(s => ({ autopost: { ...s.autopost, busy: true, error: null } }));
+    try {
+      const data = await call();
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      this.setState(s => ({ autopost: { ...s.autopost, data, ...(success ? success(s.autopost, data) : {}) } }));
+      return data;
+    } catch (e) {
+      if (epoch === this.sessionRequest && !this.handleAuth(e)) this.setState(s => ({ autopost: { ...s.autopost, error: e.message } }));
+    } finally {
+      if (epoch === this.sessionRequest) this.setState(s => ({ autopost: { ...s.autopost, busy: false } }));
+    }
+  }
+  saveAutopostSettings() {
+    const f = this.state.autopost.form;
+    const body = { timezone: f.timezone, slots: f.slots, platforms: f.platforms, youtube: f.youtube, instagram: f.instagram };
+    if (f.platforms.includes('tiktok')) body.tiktok = f.tiktok;
+    return this.autopostAction(() => this.api.saveAutopostSettings(body), (a, data) => ({ dirty: false, form: this.autopostForm(data.settings, this.state.social) }))
+      .then(data => data && this.notify('Posting settings saved.'));
+  }
+  queueAutopost() {
+    const ids = Object.keys(this.state.autopost.selected).filter(id => this.state.autopost.selected[id]);
+    if (!ids.length || !this.state.autopost.approved) return;
+    return this.autopostAction(() => this.api.queueAutopost({ render_ids: ids, approved: true }), () => ({ selected: {}, approved: false }))
+      .then(data => data && this.notify(ids.length === 1 ? 'Short queued.' : ids.length + ' Shorts queued.'));
+  }
+  removeAutopost(item) { return this.autopostAction(() => this.api.removeAutopostItem(item.id)); }
+  retryAutopost(item) { return this.autopostAction(() => this.api.retryAutopostItem(item.id)); }
   async loadUsage() {
     this.setState({ usageLoading: true, usageError: null });
     try { const result = await this.api.getUsage(); this.setState({ usageEntries: result.entries || [] }); await this.refreshMe(); }
@@ -1297,11 +1370,17 @@ class Component extends DCLogic {
       testSummary: tr.length ? (tr.length - failed) + ' passed · ' + failed + ' failed · ' + tr.length + ' of ' + total + ' run' : total + ' tests against the mock backend and HTTP client. Each test builds its own isolated backend with a fake clock.',
       toast: s.toast,
     };
-    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
+    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
     Object.assign(values, {
       publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
       story: this.storyView(),
-      publishBack: () => (s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
+      publishBack: () => (s.result?.fromAutopost ? this.go('autopost') : s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
+      autopost: s.autopost, loadAutopost: () => this.loadAutopost(), editAutopost: patch => this.editAutopost(patch), saveAutopostSettings: () => this.saveAutopostSettings(),
+      selectAutopost: (id, on) => this.setState(t => ({ autopost: { ...t.autopost, selected: { ...t.autopost.selected, [id]: on } } })),
+      selectAllAutopost: on => this.setState(t => ({ autopost: { ...t.autopost, selected: on ? Object.fromEntries((t.autopost.data?.candidates || []).map(c => [c.render_id, true])) : {} } })),
+      approveAutopost: on => this.setState(t => ({ autopost: { ...t.autopost, approved: on } })), queueAutopost: () => this.queueAutopost(),
+      removeAutopost: item => this.removeAutopost(item), retryAutopost: item => this.retryAutopost(item),
+      editAutopostCopy: item => this.openPublish({ id: item.render_id, url: item.url ? this.mediaUrl(item.url) : null, fromAutopost: true }), mediaUrl: url => url && this.mediaUrl(url),
       social: s.social, loadSocialAccounts: () => this.loadSocialAccounts(), connectSocial: platform => this.connectSocial(platform), disconnectSocial: platform => this.disconnectSocial(platform),
       bootError: s.bootError, restoreSession: () => this.restoreSession(), showLogin: () => this.resetSession(),
       route: s.route, pageLabel: labels[s.route], theme: s.theme, email: me?.user.email || '',

@@ -634,6 +634,33 @@ test('retry calls only the failed job endpoint',async t=>{
   await page.retrySocialJob(batch.jobs[1]);assert.deepEqual(retries,['x']);
 });
 
+test('posting queue: saves settings, queues only approved selections and opens a Short to edit its captions',async t=>{
+  const calls=[];
+  const candidates=[{render_id:'rnd_a',title:'Hook A',project_name:'Episode',resolution:1080,duration_sec:31,created_at:1,expires_at:2,url:'/v1/rendered/rnd_a?expires=1&signature=s'},{render_id:'rnd_b',title:'Hook B',project_name:'Episode',resolution:1080,duration_sec:42,created_at:1,expires_at:2}];
+  let data={settings:null,items:[],candidates};
+  const page=await publishingPage(t,{
+    getAutopost:async()=>data,
+    saveAutopostSettings:async body=>{calls.push(['save',body]);return data={...data,settings:{...body,tiktok:body.tiktok||null,instagram:{share_to_feed:true}}};},
+    queueAutopost:async body=>{calls.push(['queue',body]);return data={...data,items:[{id:'apost_1',render_id:'rnd_a',title:'Hook A',slot_at:Date.now()+3600e3,status:'queued',copy_ready:false,url:candidates[0].url,batch:null}],candidates:[candidates[1]]};},
+  });
+  page.go('autopost');await new Promise(resolve=>setImmediate(resolve));
+  const a=()=>page.state.autopost;
+  assert.equal(a().form.platforms.join(','),'youtube,tiktok,x');assert.equal(a().form.tiktok.privacy,'');assert.equal(a().dirty,true);
+  // TikTok needs an explicit visibility choice and consent; nothing is preselected.
+  page.editAutopost({platforms:['youtube','x'],slots:['08:30','19:00']});
+  await page.saveAutopostSettings();
+  assert.equal(calls[0][0],'save');assert.equal(calls[0][1].platforms.join(','),'youtube,x');assert.equal('tiktok' in calls[0][1],false);
+  assert.equal(a().dirty,false);
+  page.setState(s=>({autopost:{...s.autopost,selected:{rnd_a:true}}}));
+  await page.queueAutopost();assert.equal(calls.length,1,'nothing is queued without approval');
+  page.setState(s=>({autopost:{...s.autopost,approved:true}}));
+  await page.queueAutopost();
+  assert.equal(JSON.stringify(calls[1]),JSON.stringify(['queue',{render_ids:['rnd_a'],approved:true}]));
+  assert.equal(a().approved,false);assert.equal(Object.keys(a().selected).length,0);assert.equal(a().data.items.length,1);
+  await page.openPublish({id:'rnd_a',url:'http://api.test/v1/rendered/rnd_a',fromAutopost:true});
+  assert.equal(page.state.route,'publish');assert.equal(page.state.result.fromAutopost,true);
+});
+
 test('paths with several parameters fill them in order and encode each one', async () => {
   const calls = [];
   const api = S.createHttpApi({ baseUrl: 'http://api.test', storage: null, fetch: async (url, init) => { calls.push({ url, ...init }); return response({}); } });

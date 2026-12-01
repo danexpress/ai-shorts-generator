@@ -98,6 +98,18 @@ class AutopostService:
     def now(self):
         return int(self.clock() * 1000)
 
+    def preview_url(self, db, render_id):
+        """A 30-minute signed link to the rendered video, while it still exists."""
+        from ..routers.media import media_signature
+
+        render = db.get(RenderRecord, render_id)
+        if not render or render.expiresAt <= self.now():
+            return None
+        expires = self.now() // 1000 + 30 * 60
+        key = self.publishing.app_settings.media_signing_key
+        signature = media_signature(render_id, expires, key)
+        return f"/v1/rendered/{render_id}?expires={expires}&signature={signature}"
+
     # ---------- creator actions ----------
 
     def view(self, user_id):
@@ -133,6 +145,7 @@ class AutopostService:
                             )
                         },
                         "batch": self.publishing.batch_view(db, batch) if batch else None,
+                        "url": self.preview_url(db, item.render_id),
                     }
                 )
             busy = {item.render_id for item in items} | set(
@@ -157,6 +170,7 @@ class AutopostService:
                         "duration_sec": render.durationSec,
                         "created_at": render.createdAt,
                         "expires_at": render.expiresAt,
+                        "url": self.preview_url(db, render.id),
                     }
                 )
             return {

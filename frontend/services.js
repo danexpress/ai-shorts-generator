@@ -117,6 +117,11 @@
     ['reschedulePublishBatch', 'PATCH', '/v1/publish-batches/{id}'],
     ['cancelPublishBatch', 'POST', '/v1/publish-batches/{id}/cancel'],
     ['getPublishingHistory', 'GET', '/v1/renders/{id}/publishing-history'],
+    ['getAutopost', 'GET', '/v1/autopost'],
+    ['saveAutopostSettings', 'PUT', '/v1/autopost/settings'],
+    ['queueAutopost', 'POST', '/v1/autopost/items'],
+    ['removeAutopostItem', 'DELETE', '/v1/autopost/items/{id}'],
+    ['retryAutopostItem', 'POST', '/v1/autopost/items/{id}/retry'],
 
     ['listStoryGenres', 'GET', '/v1/story-genres'],
     ['listStoryVoices', 'GET', '/v1/story-voices'],
@@ -964,7 +969,7 @@
       return { clip: clone(view), captions: null };
     });
 
-    for (const method of ['getSocialCopy','generateSocialCopy','regenerateSocialCopy','saveSocialCopy','getTikTokCreatorInfo','publishRender','getPublishBatch','retryPublishJob','reschedulePublishBatch','cancelPublishBatch','getPublishingHistory']) api[method] = () => op(() => { requireUser(); throw new ApiError('SOCIAL_UNAVAILABLE', 'Social publishing needs a configured backend.', 503); });
+    for (const method of ['getSocialCopy','generateSocialCopy','regenerateSocialCopy','saveSocialCopy','getTikTokCreatorInfo','publishRender','getPublishBatch','retryPublishJob','reschedulePublishBatch','cancelPublishBatch','getPublishingHistory','getAutopost','saveAutopostSettings','queueAutopost','removeAutopostItem','retryAutopostItem']) api[method] = () => op(() => { requireUser(); throw new ApiError('SOCIAL_UNAVAILABLE', 'Social publishing needs a configured backend.', 503); });
 
     // Story Mode needs the real script writer, voices and FFmpeg: the mock only says so.
     for (const method of API_METHODS.filter(m => /Stor(y|ies)/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('STORY_UNAVAILABLE', null, 503); });
