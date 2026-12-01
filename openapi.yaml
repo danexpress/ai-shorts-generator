@@ -6564,6 +6564,10 @@ components:
         expires_at:
           type: integer
           title: Expires At
+        url:
+          title: Url
+          type: string
+          nullable: true
       type: object
       required:
       - render_id
@@ -6639,6 +6643,10 @@ components:
         batch:
           allOf:
           - $ref: '#/components/schemas/SocialPublishBatchView'
+          nullable: true
+        url:
+          title: Url
+          type: string
           nullable: true
       type: object
       required:

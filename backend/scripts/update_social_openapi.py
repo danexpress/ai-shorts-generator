@@ -41,7 +41,7 @@ if __name__ == "__main__":
                 spec["paths"].setdefault(path, {})[method] = converted
     for name, schema in generated["components"]["schemas"].items():
         if name not in spec["components"]["schemas"] or name.startswith(
-            ("Social", "YouTube", "TikTok", "XCopy")
+            ("Social", "YouTube", "TikTok", "XCopy", "Autopost")
         ):
             spec["components"]["schemas"][name] = compatible(schema)
     spec["info"]["version"] = "1.4.0"
