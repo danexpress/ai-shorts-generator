@@ -15,6 +15,7 @@ from .database import Database
 from .db_models import DatabaseState, UserRecord
 from .errors import ApiError, error_response
 from .google_auth import GoogleOIDC
+from .media_probe import probe_source
 from .models import ErrorResponse
 from .routers import (
     analysis,
@@ -121,6 +122,7 @@ def create_app(
     app.state.google = google or GoogleOIDC(settings, clock=clock)
     app.state.settings = settings
     app.state.clock = clock
+    app.state.probe_video = probe_source  # tests replace this with a stub
     app.state.fail_next = set()  # Internal simulator test hook, not persisted user data.
     app.add_middleware(
         CORSMiddleware,

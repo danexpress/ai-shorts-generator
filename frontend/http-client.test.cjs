@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const vm = require('node:vm');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const S = require('./services.js');
 
 const response = (data, status = 200) => ({ ok: status < 400, status, text: async () => JSON.stringify(data) });
@@ -385,8 +385,13 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   assert.ok(page.state.clipsRes.clips.length > 0);
   assert.ok(page.state.transcript.segments.length > 0);
   assert.equal(page.renderVals().tabs.length, 2);  // upload, story
-  page.setState({ pendingFile: new Blob([new Uint8Array(12)], { type: 'video/mp4' }) });
-  page.setNp({ source: { fileName: 'demo.mp4', title: 'HTTP integration demo', mimeType: 'video/mp4', sizeBytes: 12, durationSec: 300, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: true } });
+  // The server measures uploads with ffprobe/ffmpeg, so send a real (tiny) 31-second video.
+  const clipPath = path.join(dataDirectory, 'demo.mp4');
+  const made = spawnSync(python, ['-c', 'import imageio_ffmpeg, subprocess, sys; subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=5:duration=31", "-f", "lavfi", "-i", "sine=duration=31", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", sys.argv[1]], check=True)', clipPath], { cwd: backend });
+  assert.equal(made.status, 0, String(made.stderr));
+  const clip = fs.readFileSync(clipPath);
+  page.setState({ pendingFile: new Blob([clip], { type: 'video/mp4' }) });
+  page.setNp({ source: { fileName: 'demo.mp4', title: 'HTTP integration demo', mimeType: 'video/mp4', sizeBytes: clip.length, durationSec: 31, width: 160, height: 120, fps: 5, hasVideo: true, hasAudio: true } });
   await page.start();
   assert.equal(page.state.route, 'processing');
   assert.equal(page.state.uploading, false);
@@ -396,6 +401,8 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   const mediaResponse = await fetch(new URL(playback.url, baseUrl), { headers: { Range: 'bytes=0-4' } });
   assert.equal(mediaResponse.status, 206);
   assert.equal((await mediaResponse.arrayBuffer()).byteLength, 5);
+  const measured = (await page.api.getProject(page.state.projectId)).durationSec;
+  assert.ok(measured > 30 && measured < 32, 'the server recorded the measured duration: ' + measured);
   await page.cancel();
   assert.equal(page.state.status.status, 'canceled');
   // Story Mode against the real API (offline demo script writer and voice).

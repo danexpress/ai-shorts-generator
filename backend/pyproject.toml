@@ -49,6 +49,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["real_probe: run uploads through the real ffprobe/ffmpeg media check"]
 
 [tool.ruff]
 target-version = "py311"

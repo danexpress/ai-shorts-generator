@@ -25,6 +25,23 @@ def clock():
     return Clock()
 
 
+def declared_probe(path, ffmpeg_binary=None, declared=None):
+    """Stand-in for the ffprobe check: most tests upload a few placeholder bytes, so it
+    reports what the client declared. Tests marked `real_probe` use the real check."""
+    return {
+        "format": "mov,mp4,m4a,3gp,3g2,mj2",
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        **declared,
+    }
+
+
+@pytest.fixture(autouse=True)
+def stub_media_probe(request, monkeypatch):
+    if not request.node.get_closest_marker("real_probe"):
+        monkeypatch.setattr("app.main.probe_source", declared_probe)
+
+
 @pytest.fixture(autouse=True)
 def demo_processing(monkeypatch):
     # Existing API tests drive the clock-based simulator; worker tests opt into "local".
