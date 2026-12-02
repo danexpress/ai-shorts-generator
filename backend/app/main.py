@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 from .config import Settings
 from .database import Database
 from .db_models import DatabaseState, UserRecord
-from .errors import ApiError
+from .errors import ApiError, error_response
 from .google_auth import GoogleOIDC
 from .models import ErrorResponse
 from .routers import (
@@ -133,12 +133,7 @@ def create_app(
 
     @app.exception_handler(ApiError)
     async def api_error(request: Request, exc: ApiError):
-        headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else {}
-        return JSONResponse(
-            status_code=exc.status,
-            content={"error": {"code": exc.code, "message": exc.message}},
-            headers=headers,
-        )
+        return error_response(exc)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):

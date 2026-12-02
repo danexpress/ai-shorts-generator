@@ -10,7 +10,7 @@ from sqlalchemy import delete
 from .. import sessions
 from ..auth import StoreDep, UserDep, google_user, login, token_digest
 from ..db_models import LoginStateRecord, RefreshTokenRecord
-from ..errors import ApiError
+from ..errors import ApiError, error_response
 from ..google_auth import GoogleAuthError
 from ..models import (
     AccountDeleted,
@@ -137,12 +137,20 @@ def google_callback(
 
 
 @router.post("/v1/auth/google", response_model=LoginResponse, operation_id="signIn")
-def sign_in(body: SignInRequest, store: StoreDep, response: Response):
+def sign_in(body: SignInRequest, store: StoreDep, request: Request, response: Response):
     """Email/password login (historical path; Google sign-in uses /v1/auth/google/start).
 
     Starts a cookie session for browsers and also returns a bearer token for API clients.
+    Failed attempts lock the account (5 in 15 minutes) or IP (20) for 15 minutes.
     """
-    user, payload = login(store, body.email, body.password.get_secret_value())
+    ip = request.client.host if request.client else None
+    try:
+        user, payload = login(store, body.email, body.password.get_secret_value(), ip)
+    except ApiError as exc:
+        if exc.code in {"UNAUTHENTICATED", "LOGIN_LOCKED"}:
+            # Return rather than raise so the request's transaction commits the failure.
+            return error_response(exc)
+        raise
     session = sessions.start(store, user, "password", response)
     return {**payload, "csrfToken": session.csrfToken}
 

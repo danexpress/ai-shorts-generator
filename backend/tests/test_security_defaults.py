@@ -103,3 +103,48 @@ def test_production_starts_on_a_clean_database_without_demo_users(monkeypatch, t
             "/v1/auth/google", json={"email": "maya@example.com", "password": "DemoPass123!"}
         )
         assert response.status_code == 403  # password login is off, and nobody was seeded
+
+
+# ---------- password-login throttling ----------
+
+
+def attempt(client, email="maya@example.com", password="wrong"):
+    return client.post("/v1/auth/google", json={"email": email, "password": password})
+
+
+def test_five_failures_lock_the_account_for_fifteen_minutes(client, clock):
+    for _ in range(5):
+        assert attempt(client).status_code == 401
+    locked = attempt(client, password="DemoPass123!")  # even the right password
+    assert locked.status_code == 429
+    assert locked.json()["error"]["code"] == "LOGIN_LOCKED"
+    assert 1 <= int(locked.headers["Retry-After"]) <= 900
+    assert attempt(client, "jon@example.com", "DemoPass123!").status_code == 200  # others fine
+    clock.advance(15 * 60 + 1)
+    assert attempt(client, password="DemoPass123!").status_code == 200
+
+
+def test_success_clears_account_failures_and_old_failures_expire(client, clock):
+    for _ in range(4):
+        attempt(client)
+    assert attempt(client, password="DemoPass123!").status_code == 200
+    for _ in range(4):
+        assert attempt(client).status_code == 401
+    clock.advance(15 * 60 + 1)  # the window passed: the count starts again
+    for _ in range(4):
+        assert attempt(client).status_code == 401
+    assert attempt(client, password="DemoPass123!").status_code == 200
+
+
+def test_unknown_emails_lock_the_same_way(client):
+    for _ in range(5):
+        assert attempt(client, "nobody@example.com").status_code == 401
+    assert attempt(client, "nobody@example.com").status_code == 429
+
+
+def test_twenty_failures_lock_the_ip_address(client):
+    for index in range(20):
+        assert attempt(client, f"guess{index}@example.com").status_code == 401
+    response = attempt(client, "jon@example.com", "DemoPass123!")
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "LOGIN_LOCKED"

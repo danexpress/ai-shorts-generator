@@ -291,3 +291,13 @@ class IdempotencyRecord(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     jobId: Mapped[str] = mapped_column("job_id", ForeignKey("jobs.id"))
     response: Mapped[dict] = mapped_column(JSON)
+
+
+class LoginThrottleRecord(Base):
+    """Failed password logins per account ("account:<email>") or IP ("ip:<address>")."""
+
+    __tablename__ = "login_throttle"
+    key: Mapped[str] = mapped_column(String(300), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer)
+    windowStart: Mapped[int] = mapped_column("window_start", BigInteger, index=True)
+    lockedUntil: Mapped[int | None] = mapped_column("locked_until", BigInteger)
