@@ -107,6 +107,17 @@ MOMENTS = [
 ]
 
 
+# Seeded only outside production (SEED_DEMO_DATA); all share the published demo password.
+DEMO_USERS = [
+    ("maya@example.com", "Maya Ortiz", "creator", True, True),
+    ("jon@example.com", "Jon Park", "creator", True, True),
+    ("ops@example.com", "Beta Ops", "operator", True, True),
+    ("sam@example.com", "Sam Lee", "creator", False, True),
+    ("disabled@example.com", "Disabled Creator", "creator", True, False),
+]
+DEMO_EMAILS = tuple(user[0] for user in DEMO_USERS)
+
+
 class Store:
     def __init__(
         self,
@@ -746,13 +757,7 @@ class Store:
     def seed(self):
         from .auth import hash_password
 
-        for email, name, role, invited, active in [
-            ("maya@example.com", "Maya Ortiz", "creator", True, True),
-            ("jon@example.com", "Jon Park", "creator", True, True),
-            ("ops@example.com", "Beta Ops", "operator", True, True),
-            ("sam@example.com", "Sam Lee", "creator", False, True),
-            ("disabled@example.com", "Disabled Creator", "creator", True, False),
-        ]:
+        for email, name, role, invited, active in DEMO_USERS:
             user = UserRecord(
                 id=oid("usr"),
                 email=email,

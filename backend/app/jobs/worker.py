@@ -25,6 +25,7 @@ from ..highlights import (
     find_highlights,
 )
 from ..renderer import RendererUnavailable, ffmpeg_path
+from ..startup import check_startup
 from ..store import Store, oid
 from ..story.worker import StoryWorker
 from ..transcription import (
@@ -272,6 +273,7 @@ def main():
     settings = Settings()
     database = Database(settings.database_url)
     database.initialize()
+    check_startup(database, settings)
     stories = StoryWorker(database, settings)
     if settings.processing_mode == "demo":
         # The API simulates video processing; only Story Mode voices run here.

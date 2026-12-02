@@ -29,6 +29,10 @@ def clock():
 def demo_processing(monkeypatch):
     # Existing API tests drive the clock-based simulator; worker tests opt into "local".
     monkeypatch.setenv("PROCESSING_MODE", "demo")
+    # Tests sign in as the seeded demo users with a password; production defaults are off.
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("SEED_DEMO_DATA", "true")
+    monkeypatch.setenv("ALLOW_PASSWORD_LOGIN", "true")
 
 
 @pytest.fixture

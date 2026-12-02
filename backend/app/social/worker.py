@@ -16,6 +16,7 @@ from ..config import Settings
 from ..database import Database
 from ..db_models import ProjectRecord, UserRecord
 from ..errors import ApiError
+from ..startup import check_startup
 from ..store import oid
 from .accounts import AccountService, event, safe_error
 from .adapters import publishers
@@ -397,6 +398,7 @@ def main():
     settings, social = Settings(), SocialSettings()
     database = Database(settings.database_url)
     database.initialize()
+    check_startup(database, settings)
     http = ProviderHTTP()
     accounts = AccountService(database, social, time.time, publishers(social, http))
     worker = PublishWorker(database, settings, accounts)

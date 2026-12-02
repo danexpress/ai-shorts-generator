@@ -37,6 +37,7 @@ from .social.copy import CopyService, SocialCopyGenerator, StructuredCopyModel
 from .social.http import ProviderHTTP
 from .social.publishing import PublishingService
 from .social.security import RedactOAuthQueries
+from .startup import check_startup
 from .store import Store
 from .story.service import StoryService
 
@@ -61,6 +62,7 @@ def create_app(
     async def lifespan(app: FastAPI):
         try:
             database.initialize()
+            check_startup(database, settings)
             with database.transaction() as session:
                 marker = session.get(DatabaseState, 1)
                 if settings.seed_demo_data and not marker.demoSeeded:
