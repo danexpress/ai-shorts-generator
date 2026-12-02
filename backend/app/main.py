@@ -1,7 +1,8 @@
+import asyncio
 import logging
 import time
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -17,6 +18,7 @@ from .errors import ApiError, error_response
 from .google_auth import GoogleOIDC
 from .media_probe import probe_source
 from .models import ErrorResponse
+from .retention import start_retention
 from .routers import (
     analysis,
     auth,
@@ -61,6 +63,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        retention = None
         try:
             database.initialize()
             check_startup(database, settings)
@@ -70,8 +73,13 @@ def create_app(
                     if session.scalar(select(UserRecord.id).limit(1)) is None:
                         Store(session, settings, clock).seed()
                     marker.demoSeeded = True
+            retention = start_retention(database, settings, clock)
             yield
         finally:
+            if retention:
+                retention.cancel()
+                with suppress(asyncio.CancelledError):
+                    await retention
             app.state.social_http.close()
             app.state.google.close()
             if owns_database:

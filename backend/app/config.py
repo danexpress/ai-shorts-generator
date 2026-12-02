@@ -232,8 +232,8 @@ class Settings:
         default_factory=lambda: int(os.environ.get("AI_MONTHLY_ACTIONS", "100"))
     )
     # How often the API deletes expired sources, renders and analyses (0 turns it off).
-    retention_interval_seconds: int = field(
-        default_factory=lambda: int(os.environ.get("RETENTION_INTERVAL_SECONDS", "300"))
+    retention_interval_seconds: float = field(
+        default_factory=lambda: float(os.environ.get("RETENTION_INTERVAL_SECONDS", "300"))
     )
 
     def __post_init__(self):
