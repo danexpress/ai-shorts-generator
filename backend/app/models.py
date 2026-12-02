@@ -113,8 +113,20 @@ class LedgerEntry(BaseModel):
     createdAt: int
 
 
+class AiUsage(BaseModel):
+    """This month's AI actions (regenerated moments, Story scripts and previews) and the
+    tokens all model calls used. Limits are null with unlimited usage."""
+
+    usedActions: int
+    limitActions: int | None
+    remainingActions: int | None
+    inputTokens: int
+    outputTokens: int
+
+
 class Usage(UsageSummary):
     entries: list[LedgerEntry]
+    ai: AiUsage
 
 
 class ActiveJob(BaseModel):

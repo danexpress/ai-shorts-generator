@@ -2184,6 +2184,46 @@
             : `${v.usageRemaining} processing minutes remaining. Resets ${v.resetLabel}.`,
         ),
       ),
+      v.usageAi &&
+        h(
+          "section",
+          { className: "panel pad stack mt-5", "aria-label": "AI actions" },
+          h(
+            "div",
+            { className: "row between" },
+            h("h2", null, "AI actions"),
+            h("span", { className: "badge" }, v.monthLabel),
+          ),
+          h(
+            "div",
+            { className: "usage-big" },
+            v.usageAi.usedActions,
+            h(
+              "span",
+              null,
+              v.usageAi.limitActions == null
+                ? " used · unlimited plan"
+                : ` / ${v.usageAi.limitActions} used`,
+            ),
+          ),
+          v.usageAi.limitActions != null &&
+            h(
+              "div",
+              { className: "meter" },
+              h("div", {
+                className: "meter-fill",
+                style: {
+                  width: `${Math.min(100, (100 * v.usageAi.usedActions) / Math.max(1, v.usageAi.limitActions))}%`,
+                },
+              }),
+            ),
+          h(
+            "p",
+            { className: "small muted" },
+            "Regenerating moments, writing Story scripts and Story previews each use one action. ",
+            `This month's AI calls used ${v.usageAi.inputTokens.toLocaleString()} input and ${v.usageAi.outputTokens.toLocaleString()} output tokens.`,
+          ),
+        ),
       h(
         "div",
         { className: "section-head" },

@@ -118,6 +118,9 @@ DEMO_USERS = [
 DEMO_EMAILS = tuple(user[0] for user in DEMO_USERS)
 
 
+REGENERATE_PER_MINUTE = 3  # "Regenerate moments" requests per creator per minute
+
+
 class Store:
     def __init__(
         self,
@@ -619,6 +622,12 @@ class Store:
             stages, params = ["analyzing"], payload
         if self.active_job(user.id):
             raise ApiError("ACTIVE_JOB_EXISTS", "Another processing job is active.", 409)
+        if action == "analysis":  # regenerating moments: a paid model call on demand
+            from .ai_usage import charge_action
+            from .social.accounts import rate_limit
+
+            rate_limit(self.db, user.id, "regenerate_moments", self.now(), REGENERATE_PER_MINUTE)
+            charge_action(self.db, self.settings, user.id, "regenerate_moments", self.now())
         previous = self.project_job(p.id)
         job = JobRecord(
             id=oid("job"),

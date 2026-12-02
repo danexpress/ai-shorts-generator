@@ -74,7 +74,11 @@ class Database:
             ],
             "transcripts": [("source_digest", "VARCHAR(64)")],
             "renders": [("framing", "VARCHAR(10)"), ("captions", "JSON")],
-            "users": [("google_sub", "VARCHAR(255)"), ("avatar_url", "TEXT")],
+            "users": [
+                ("google_sub", "VARCHAR(255)"),
+                ("avatar_url", "TEXT"),
+                ("ai_limit_monthly", "INTEGER"),
+            ],
             "auth_tokens": [("session_id", "VARCHAR(40)")],
             "publish_batches": [("scheduled_at", "BIGINT")],
             "publish_jobs": [("scheduled_at", "BIGINT")],

@@ -76,7 +76,7 @@ class Component extends DCLogic {
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
     autopost: AUTOPOST_EMPTY(),
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
-    transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [],
+    transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [], usageAi: null,
     np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
     regen: { goal: 'educational', instruction: '', avoid: '' },
     tests: { open: false, running: false, results: [] }, toast: null,
@@ -192,7 +192,7 @@ class Component extends DCLogic {
       autopost: AUTOPOST_EMPTY(),
       projects: [], projectId: null, project: null, status: null, uploading: false, uploadPct: 0,
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
-      renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], captionFiles: {},
+      renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], usageAi: null, captionFiles: {},
       captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} },
       timing: { clipId: null, draft: null, saving: false, error: null, confirm: false, seek: null },
       dashboardError: null, clipsError: null, transcriptError: null, usageError: null,
@@ -487,7 +487,7 @@ class Component extends DCLogic {
   retryAutopost(item) { return this.autopostAction(() => this.api.retryAutopostItem(item.id)); }
   async loadUsage() {
     this.setState({ usageLoading: true, usageError: null });
-    try { const result = await this.api.getUsage(); this.setState({ usageEntries: result.entries || [] }); await this.refreshMe(); }
+    try { const result = await this.api.getUsage(); this.setState({ usageEntries: result.entries || [], usageAi: result.ai || null }); await this.refreshMe(); }
     catch (e) { if (!this.handleAuth(e)) this.setState({ usageError: e.message }); }
     finally { this.setState({ usageLoading: false }); }
   }
@@ -1387,7 +1387,7 @@ class Component extends DCLogic {
       sourceExpired: !!project.sourceExpired, result: s.result,
       openResult: result => this.openResult({ ...result, hook: result.hook || cr?.clips.find(c => c.id === result.clipId)?.hook }),
       copy: text => this.copy(text), usageLoading: s.usageLoading, usageError: s.usageError,
-      loadUsage: () => this.loadUsage(), usageEntries: s.usageEntries.map(entry => ({
+      loadUsage: () => this.loadUsage(), usageAi: s.usageAi, usageEntries: s.usageEntries.map(entry => ({
         title: s.projects.find(p => p.id === entry.projectId)?.name || 'Video processing',
         date: fmtDate(entry.createdAt), minutes: (Math.round(((entry.processedSeconds || 0) + (entry.adjustmentSeconds || 0)) / 60 * 10) / 10) + ' min',
       })),

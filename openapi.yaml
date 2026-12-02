@@ -3134,6 +3134,34 @@ components:
           type: integer
           format: int64
           description: Unix timestamp in milliseconds, not an ISO date string.
+    AiUsage:
+      type: object
+      description: This month's AI actions (regenerated moments, Story scripts and previews; one each) and the
+        tokens every model call used. Limits are null with unlimited usage.
+      required:
+      - usedActions
+      - limitActions
+      - remainingActions
+      - inputTokens
+      - outputTokens
+      properties:
+        usedActions:
+          type: integer
+          minimum: 0
+        limitActions:
+          type: integer
+          minimum: 0
+          nullable: true
+        remainingActions:
+          type: integer
+          minimum: 0
+          nullable: true
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
     Usage:
       type: object
       required:
@@ -3141,7 +3169,10 @@ components:
       - limitMinutes
       - remainingMinutes
       - entries
+      - ai
       properties:
+        ai:
+          $ref: '#/components/schemas/AiUsage'
         usedMinutes:
           type: integer
           minimum: 0
@@ -3879,6 +3910,8 @@ components:
               - TRANSCRIPTION_FAILED
               - ANALYSIS_FAILED
               - MONTHLY_LIMIT_REACHED
+              - AI_LIMIT_REACHED
+              - LOGIN_LOCKED
               - ACTIVE_JOB_EXISTS
               - ASSET_EXPIRED
               - NOT_FOUND
@@ -6741,7 +6774,8 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Error402:
-      description: MONTHLY_LIMIT_REACHED — processing would exceed the allowance.
+      description: MONTHLY_LIMIT_REACHED (processing minutes) or AI_LIMIT_REACHED (monthly AI actions) — the
+        allowance is used up.
       content:
         application/json:
           schema:

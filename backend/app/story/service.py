@@ -13,6 +13,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from ..ai_usage import charge_action, record_tokens
 from ..captions.presets import PRESETS
 from ..db_models import (
     JobRecord,
@@ -244,8 +245,12 @@ class StoryService:
             raise ApiError("NOT_FOUND", "Story not found.", 404)
         return record
 
-    def write(self, request: ScriptRequest, extra=None, shorten: dict | None = None) -> dict:
-        """A script for `request`: from the cache, the demo writer, or the model."""
+    def write(
+        self, request: ScriptRequest, extra=None, shorten: dict | None = None, user_id=None
+    ) -> dict:
+        """A script for `request`: from the cache, the demo writer, or the model.
+
+        Model token usage is recorded for `user_id`, also when the script is rejected."""
         model = self.settings.story_model
         key = cache_key(request, model, self.settings.story_effort, extra)
         hit = cache.load(self.settings.media_dir, "scripts", key)
@@ -268,6 +273,9 @@ class StoryService:
                     "The AI couldn't write a usable script. Try again or rephrase the topic.",
                     422,
                 )
+            finally:
+                if user_id:
+                    self.record_tokens(user_id, getattr(llm, "usage", None))
             used = getattr(llm, "usage", None)
             logger.info(
                 "Story script written in %.1fs (%s, %ss); LLM %s",
@@ -293,8 +301,17 @@ class StoryService:
         return {**result, "usage": usage}
 
     def limit(self, user_id: str):
+        """Per-minute limit, then one monthly AI action, for a script request."""
         with self.database.transaction() as db:
             rate_limit(db, user_id, "story_script", self.now(), RATE_LIMIT)
+            charge_action(db, self.settings, user_id, "story_script", self.now())
+
+    def record_tokens(self, user_id: str, usage) -> None:
+        try:
+            with self.database.transaction() as db:
+                record_tokens(db, user_id, "story_script", usage, self.now())
+        except Exception:  # accounting never fails the request
+            logger.exception("Could not record AI token usage for user %s", user_id)
 
     def genres(self) -> list[dict]:
         return [genre.public() for genre in GENRES.values()]
@@ -308,7 +325,7 @@ class StoryService:
             tone=(body.get("tone") or "").strip(),
         )
         self.limit(user_id)
-        written = self.write(request)
+        written = self.write(request, user_id=user_id)
         now = self.now()
         document = {
             "version": DOCUMENT_VERSION,
@@ -451,11 +468,13 @@ class StoryService:
         self.limit(user_id)
         if shorten:
             current = document["script"]
-            written = self.write(request, {"shorten": cache.digest(current)}, shorten=current)
+            written = self.write(
+                request, {"shorten": cache.digest(current)}, shorten=current, user_id=user_id
+            )
             variant = document["variant"]
         else:
             variant = document["variant"] + 1
-            written = self.write(request, {"variant": variant})
+            written = self.write(request, {"variant": variant}, user_id=user_id)
         return self.save_script(
             user_id,
             story_id,
@@ -1025,6 +1044,8 @@ class StoryService:
             rate_limit(db, user_id, "story_preview", self.now(), PREVIEW_LIMIT)
 
         def apply(db, record):
+            # Charged in the edit's transaction: a rejected edit (stale revision) is free.
+            charge_action(db, self.settings, user_id, "story_preview", self.now())
             document = regenerate(record.document, scene_id)
             return queue_task(record, document, {"kind": "scene", "sceneId": scene_id})
 
@@ -1035,6 +1056,7 @@ class StoryService:
         with self.database.transaction() as db:
             rate_limit(db, user_id, "story_preview", self.now(), PREVIEW_LIMIT)
             record = self.owned(db, user_id, story_id)
+            charge_action(db, self.settings, user_id, "story_preview", self.now())
             if scene_id is not None:
                 try:
                     find(record.document, scene_id)

@@ -926,7 +926,8 @@
 
       getUsage: () => op(() => {
         const u = requireUser();
-        return { ...usageView(u), entries: db.ledger.filter((e) => e.userId === u.id && e.createdAt >= monthStart()) };
+        // The mock runs no paid AI, so its AI allowance is always untouched.
+        return { ...usageView(u), entries: db.ledger.filter((e) => e.userId === u.id && e.createdAt >= monthStart()), ai: { usedActions: 0, limitActions: 100, remainingActions: 100, inputTokens: 0, outputTokens: 0 } };
       }),
     };
 

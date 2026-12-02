@@ -501,6 +501,18 @@ test('signing out removes rendered media and usage from the redesigned workspace
   assert.equal(page.state.renderError, null);
 });
 
+test('the usage page shows this month\'s AI actions and tokens', async t => {
+  const ai = { usedActions: 7, limitActions: 100, remainingActions: 93, inputTokens: 12000, outputTokens: 3400 };
+  const api = { me: async () => session, listProjects: async () => [], getUsage: async () => ({ usedMinutes: 1, limitMinutes: 60, remainingMinutes: 59, entries: [], ai }) };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  await page.loadUsage();
+  assert.equal(page.renderVals().appProps.v.usageAi.usedActions, 7);
+  page.resetSession();
+  assert.equal(page.state.usageAi, null);
+});
+
 test('usage activity converts ledger seconds without inventing minutes', t => {
   const page = component(S);
   t.after(() => page.componentWillUnmount());

@@ -97,7 +97,12 @@ def test_regeneration_uses_edits_and_guidance_without_charging(
     assert new["runId"] != old["runId"] and new["goal"] == "entertaining"
     assert not any("best friend" in c["hook"].lower() for c in new["clips"])
     assert new["clips"][0]["tags"] == ["pricing", "growth"]
-    assert client.get("/v1/usage", headers=headers).json() == used
+    after = client.get("/v1/usage", headers=headers).json()
+    # Regenerating uses no video minutes; it counts one monthly AI action instead.
+    assert {k: v for k, v in after.items() if k != "ai"} == {
+        k: v for k, v in used.items() if k != "ai"
+    }
+    assert after["ai"]["usedActions"] == used["ai"]["usedActions"] + 1
     assert record(database, TranscriptRecord, pid)["revision"] == revision
 
 

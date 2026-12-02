@@ -200,6 +200,7 @@ class ProcessingWorker:
             segments, params, duration = transcript.segments, dict(job.params), p.durationSec
             upload = db.scalar(select(UploadRecord).where(UploadRecord.projectId == p.id))
             source = upload.storedName if upload else None
+            user_id = p.userId
         llm = self.highlight_model()
         try:
             signals = self.signals(source) if self.settings.highlight_signals else None
@@ -210,6 +211,8 @@ class ProcessingWorker:
         except (HighlightFailed, LLMUnavailable) as exc:
             logger.warning("Highlight detection failed for job %s: %s", job_id, exc)
             return self.fail(job_id, "analyzing", "ANALYSIS_FAILED")
+        finally:  # tokens are spent whether or not the answer was usable
+            self.record_tokens(user_id, llm)
         clips = [
             {
                 "start": h["start"],
@@ -237,6 +240,16 @@ class ProcessingWorker:
             len(clips),
             llm.usage.summary() if hasattr(llm, "usage") else "n/a",
         )
+
+    def record_tokens(self, user_id, llm):
+        """Store this job's model token usage for the creator. Never fails the job."""
+        from ..ai_usage import record_tokens
+
+        try:
+            with self.database.transaction() as db:
+                record_tokens(db, user_id, "highlights", getattr(llm, "usage", None), self.now())
+        except Exception:  # accounting must not turn a finished analysis into a failure
+            logger.exception("Could not record AI token usage for user %s", user_id)
 
     def signals(self, stored_name):
         from ..highlights.signals import extract
