@@ -8,7 +8,7 @@ const { spawn } = require('node:child_process');
 const S = require('./services.js');
 
 const response = (data, status = 200) => ({ ok: status < 400, status, text: async () => JSON.stringify(data) });
-const session = { user: { displayName: 'Maya', email: 'maya@example.com' }, usage: { usedMinutes: 19, limitMinutes: 60, remainingMinutes: 41 }, features: { youtubeImport: false }, activeJob: null };
+const session = { user: { displayName: 'Maya', email: 'maya@example.com' }, usage: { usedMinutes: 19, limitMinutes: 60, remainingMinutes: 41 }, features: {}, activeJob: null };
 
 function memoryStorage() {
   const items = new Map();
@@ -283,15 +283,9 @@ test('page uses the HTTP client, password form state and server feature flags', 
   await page.signIn({ preventDefault() {} });
   assert.equal(page.state.route, 'dashboard');
   assert.equal(page.state.loginPassword, '');
-  // The URL tab is always visible; with import off it cannot start a project.
-  assert.equal(page.renderVals().tabs.length, 3);  // upload, URL, story
-  page.setNp({ tab: 'url', url: 'https://youtu.be/abcdefghijk', rights: true });
-  assert.equal(page.renderVals().urlImportOff, true);
-  assert.equal(page.renderVals().cannotStart, true);
-  page.setState({ me: { ...session, features: { youtubeImport: true } } });
-  assert.equal(page.renderVals().tabs.length, 3);  // upload, URL, story
-  assert.equal(page.renderVals().cannotStart, false);
-  page.setNp({ tab: 'upload', url: '', rights: false });
+  // Sources are uploaded files only: no URL import tab.
+  assert.equal(page.renderVals().tabs.length, 2);  // upload, story
+  assert.equal(page.renderVals().cannotStart, true);  // nothing chosen yet
   page.setState({ projects: [{ id: 'private' }], transcript: { segments: [] } });
   options[0].onCall({ method: 'getTranscript', ok: false, code: 'UNAUTHENTICATED' });
   assert.equal(page.state.route, 'login');
@@ -335,7 +329,7 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   assert.ok(fs.existsSync(python), 'Run make install before running frontend integration tests.');
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'shorts-http-test-'));
   const databaseUrl = 'sqlite+pysqlite:///' + path.join(dataDirectory, 'test.db');
-  const server = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '0'], { cwd: backend, env: { ...process.env, DATABASE_URL: databaseUrl, SEED_DEMO_DATA: 'true', MEDIA_DIR: path.join(dataDirectory, 'media'), STORY_MODEL: 'demo', STORY_TTS_PROVIDER: 'demo' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  const server = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '0'], { cwd: backend, env: { ...process.env, APP_ENV: 'test', DATABASE_URL: databaseUrl, SEED_DEMO_DATA: 'true', ALLOW_PASSWORD_LOGIN: 'true', MEDIA_DIR: path.join(dataDirectory, 'media'), STORY_MODEL: 'demo', STORY_TTS_PROVIDER: 'demo' }, stdio: ['ignore', 'ignore', 'pipe'] });
   t.after(async () => {
     if (server.exitCode === null) {
       const exited = new Promise(resolve => server.once('exit', resolve));
@@ -390,8 +384,7 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   await page.loadTranscript(ready.id);
   assert.ok(page.state.clipsRes.clips.length > 0);
   assert.ok(page.state.transcript.segments.length > 0);
-  assert.equal(page.renderVals().tabs.length, 3);  // upload, URL, story
-  assert.equal(page.renderVals().urlImportOff, true);  // the isolated backend has import off
+  assert.equal(page.renderVals().tabs.length, 2);  // upload, story
   page.setState({ pendingFile: new Blob([new Uint8Array(12)], { type: 'video/mp4' }) });
   page.setNp({ source: { fileName: 'demo.mp4', title: 'HTTP integration demo', mimeType: 'video/mp4', sizeBytes: 12, durationSec: 300, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: true } });
   await page.start();
@@ -479,13 +472,12 @@ test('render failure keeps the editing workspace and offers a readable error', a
   assert.equal(page.state.renderingId, null);
 });
 
-test('URL creation requires rights confirmation, and upload probing prevents submission', t => {
+test('a chosen upload can start, and upload probing prevents submission', t => {
   const page = component(S);
   t.after(() => page.componentWillUnmount());
-  page.setState({ me: { ...session, features: { youtubeImport: true } } });
-  page.setNp({ tab: 'url', url: 'https://youtube.com/watch?v=example' });
+  page.setState({ me: session });
   assert.equal(page.renderVals().cannotStart, true);
-  page.setNp({ rights: true });
+  page.setNp({ source: { fileName: 'demo.mp4', title: 'Demo', mimeType: 'video/mp4', sizeBytes: 12, durationSec: 300, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: true } });
   assert.equal(page.renderVals().cannotStart, false);
   page.setNp({ probing: true });
   assert.equal(page.renderVals().cannotStart, true);

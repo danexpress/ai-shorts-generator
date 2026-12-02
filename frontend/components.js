@@ -783,7 +783,7 @@
     );
   }
   function NewProject({ v }) {
-    const reveal = v.hasSource || (v.isUrlTab && v.npUrl.trim());
+    const reveal = v.hasSource;
     return h(
       "div",
       { className: "narrow" },
@@ -807,63 +807,26 @@
         h(Segments, { items: v.tabs, label: "Video source" }),
         v.isStoryTab
           ? h(root.ShortsStoryUI.StoryStart, { v })
-          : v.isUploadTab
-          ? v.hasSource
-            ? h(
-                SourceSummary,
-                {
-                  title: v.srcName,
-                  url: v.pendingPreviewUrl,
-                  detail: v.srcSpecs
-                    .slice(0, 3)
-                    .map((x) => x.value)
-                    .join(" · "),
-                },
-                h(Button, {
-                  ghost: true,
-                  small: true,
-                  icon: "close",
-                  onClick: v.clearSource,
-                  "aria-label": "Remove selected video",
-                }),
-              )
-            : h(UploadDropzone, { onFile: v.onFile, probing: v.probing })
-          : h(
-              "div",
-              { className: "stack" },
-              v.urlImportOff &&
-                h(
-                  "p",
-                  { className: "notice", role: "status" },
-                  "YouTube import is turned off on this server. Upload the video file instead, or ask the server admin to set YOUTUBE_IMPORT=true.",
-                ),
-              h(
-                Field,
-                {
-                  id: "youtube-url",
-                  label: "YouTube video URL",
-                  hint: "Public videos, 30 seconds–3 hours. The video is downloaded before analysis.",
-                },
-                h("input", {
-                  id: "youtube-url",
-                  type: "url",
-                  value: v.npUrl,
-                  onChange: v.onUrl,
-                  placeholder: "https://www.youtube.com/watch?v=…",
-                  "aria-describedby": "youtube-url-hint",
-                }),
-              ),
-              h(
-                "label",
-                { className: "check" },
-                h("input", {
-                  type: "checkbox",
-                  checked: v.npRights,
-                  onChange: v.onRights,
-                }),
-                "I own this video or have permission to download and repurpose it.",
-              ),
-            ),
+          : v.hasSource
+          ? h(
+              SourceSummary,
+              {
+                title: v.srcName,
+                url: v.pendingPreviewUrl,
+                detail: v.srcSpecs
+                  .slice(0, 3)
+                  .map((x) => x.value)
+                  .join(" · "),
+              },
+              h(Button, {
+                ghost: true,
+                small: true,
+                icon: "close",
+                onClick: v.clearSource,
+                "aria-label": "Remove selected video",
+              }),
+            )
+          : h(UploadDropzone, { onFile: v.onFile, probing: v.probing }),
         v.npError &&
           !v.isStoryTab &&
           h(ErrorState, {
@@ -945,11 +908,7 @@
             onClick: v.start,
             disabled: v.cannotStart,
           },
-          v.npBusy
-            ? v.isUrlTab
-              ? "Downloading video…"
-              : "Preparing upload…"
-            : "Find my Shorts",
+          v.npBusy ? "Preparing upload…" : "Find my Shorts",
         ),
       ),
       v.npBusy &&

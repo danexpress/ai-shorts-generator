@@ -240,43 +240,6 @@ paths:
           $ref: '#/components/responses/Error422'
         '500':
           $ref: '#/components/responses/Error500'
-  /v1/projects/youtube:
-    post:
-      operationId: createYoutubeProject
-      summary: Import a supported YouTube video
-      description: Requires YOUTUBE_IMPORT=true and explicit rights confirmation. Downloads one YouTube video to
-        private local source storage before returning a source-ready project. Supports watch and short-link URLs
-        only; playlists are ignored. Enforces a 30-second to 3-hour duration and 4-GiB file size limit. Call processProject
-        separately after a successful download.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/YoutubeRequest'
-      responses:
-        '200':
-          description: Success.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Project'
-        '401':
-          $ref: '#/components/responses/Error401'
-        '402':
-          $ref: '#/components/responses/Error402'
-        '403':
-          $ref: '#/components/responses/Error403'
-        '422':
-          $ref: '#/components/responses/Error422'
-        '413':
-          $ref: '#/components/responses/Error413'
-        '415':
-          $ref: '#/components/responses/Error415'
-        '500':
-          $ref: '#/components/responses/Error500'
-        '503':
-          $ref: '#/components/responses/Error503'
   /v1/projects:
     get:
       operationId: listProjects
@@ -3234,11 +3197,9 @@ components:
           $ref: '#/components/schemas/User'
         features:
           type: object
-          required:
-          - youtubeImport
-          properties:
-            youtubeImport:
-              type: boolean
+          description: Server feature flags (none at present).
+          additionalProperties:
+            type: boolean
         usage:
           $ref: '#/components/schemas/UsageSummary'
         activeJob:
@@ -3468,21 +3429,6 @@ components:
           type: integer
           format: int64
           description: Unix timestamp in milliseconds.
-    YoutubeRequest:
-      type: object
-      required:
-      - url
-      - rightsConfirmed
-      properties:
-        url:
-          type: string
-          format: uri
-          description: HTTPS youtube.com, www.youtube.com or m.youtube.com /watch?v=ID, or youtu.be/ID. IDs must
-            match [\w-]{6,15}.
-        rightsConfirmed:
-          type: boolean
-          enum:
-          - true
     Status:
       type: object
       required:
@@ -3932,10 +3878,6 @@ components:
               - MEDIA_PROBE_FAILED
               - TRANSCRIPTION_FAILED
               - ANALYSIS_FAILED
-              - IMPORT_UNAVAILABLE
-              - UNSUPPORTED_URL
-              - DOWNLOAD_FAILED
-              - RIGHTS_NOT_CONFIRMED
               - MONTHLY_LIMIT_REACHED
               - ACTIVE_JOB_EXISTS
               - ASSET_EXPIRED
@@ -6830,14 +6772,14 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Error422:
-      description: INVALID_INPUT, DOWNLOAD_FAILED, SOURCE_TOO_LONG, SOURCE_TOO_SHORT, SOURCE_TOO_LARGE, MEDIA_PROBE_FAILED,
-        UNSUPPORTED_URL or RIGHTS_NOT_CONFIRMED — request validation failed.
+      description: INVALID_INPUT, SOURCE_TOO_LONG, SOURCE_TOO_SHORT, SOURCE_TOO_LARGE or MEDIA_PROBE_FAILED — request
+        validation failed.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
     Error503:
-      description: IMPORT_UNAVAILABLE — YouTube import feature disabled or unavailable.
+      description: A required service is unavailable.
       content:
         application/json:
           schema:

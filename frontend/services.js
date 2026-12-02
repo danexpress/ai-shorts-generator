@@ -163,7 +163,6 @@
     ['createUpload', 'POST', '/v1/uploads'],
     ['uploadMedia', 'POST', '/v1/uploads/{id}/media'],
     ['completeUpload', 'POST', '/v1/uploads/{id}/complete'],
-    ['createYoutubeProject', 'POST', '/v1/projects/youtube'],
     ['listProjects', 'GET', '/v1/projects'],
     ['getProject', 'GET', '/v1/projects/{id}'],
     ['getProjectPlayback', 'POST', '/v1/projects/{id}/playback'],
@@ -513,7 +512,7 @@
     const now = opts.now || (() => Date.now());
     const rand = opts.random || Math.random;
     const timing = () => ({ latency: 0, transcribing: 4000, analyzing: 3000, ...(typeof opts.timing === 'function' ? opts.timing() : opts.timing || {}) });
-    const features = () => ({ youtubeImport: false, ...(typeof opts.features === 'function' ? opts.features() : opts.features || {}) });
+    const features = () => ({ ...(typeof opts.features === 'function' ? opts.features() : opts.features || {}) });
     const failQueue = [];
     const shouldFail = (stage) => {
       const i = failQueue.indexOf(stage);
@@ -809,21 +808,6 @@
         p.sourceReady = true;
         return projectView(p);
       }),
-      createYoutubeProject: (body) => op(() => {
-        const u = requireUser();
-        if (!features().youtubeImport) throw new ApiError('IMPORT_UNAVAILABLE', null, 503);
-        let url;
-        try { url = new URL(String(body && body.url)); } catch (e) { throw new ApiError('UNSUPPORTED_URL', null, 422); }
-        let vid = null;
-        if (url.protocol === 'https:' && ['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname) && url.pathname === '/watch') vid = url.searchParams.get('v');
-        if (url.protocol === 'https:' && url.hostname === 'youtu.be') vid = url.pathname.slice(1);
-        if (!vid || !/^[\w-]{6,15}$/.test(vid)) throw new ApiError('UNSUPPORTED_URL', null, 422);
-        if (!(body && body.rightsConfirmed)) throw new ApiError('RIGHTS_NOT_CONFIRMED', null, 422);
-        assertQuota(u, SAMPLE.durationSec);
-        const p = newProject(u, { name: 'YouTube · ' + vid, durationSec: SAMPLE.durationSec, width: 1920, height: 1080, fps: 30, extra: { sourceType: 'youtube_url', sourceUrl: 'https://www.youtube.com/watch?v=' + vid, sourceReady: true } });
-        return projectView(p);
-      }),
-
       listProjects: () => op(() => {
         const u = requireUser();
         return Object.values(db.projects).filter((p) => p.userId === u.id && p.status !== 'deleted').sort((a, b) => b.createdAt - a.createdAt).map(projectView);

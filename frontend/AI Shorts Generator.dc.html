@@ -77,7 +77,7 @@ class Component extends DCLogic {
     autopost: AUTOPOST_EMPTY(),
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
     transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [],
-    np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', url: '', rights: false, busy: false },
+    np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
     regen: { goal: 'educational', instruction: '', avoid: '' },
     tests: { open: false, running: false, results: [] }, toast: null,
     story: storyInitial(),
@@ -196,7 +196,7 @@ class Component extends DCLogic {
       captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} },
       timing: { clipId: null, draft: null, saving: false, error: null, confirm: false, seek: null },
       dashboardError: null, clipsError: null, transcriptError: null, usageError: null,
-      np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', url: '', rights: false, busy: false },
+      np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
       regen: { goal: 'educational', instruction: '', avoid: '' }, toast: null, story: storyInitial(),
       accountDeletion: { confirm: '', busy: false, error: null } });
   }
@@ -611,13 +611,6 @@ class Component extends DCLogic {
     const body = { goal: np.goal, instruction: np.instruction, avoid: parseAvoid(np.avoid) };
     this.setNp({ busy: true, error: null, code: null });
     try {
-      if (np.tab === 'url') {
-        const p = await this.api.createYoutubeProject({ url: np.url, rightsConfirmed: np.rights });
-        this.setState({ projectId: p.id, project: p, route: 'processing', status: null, transcript: null, clipsRes: null, selected: {} });
-        await this.api.processProject(p.id, body, { idempotencyKey: idem() });
-        this.afterStart();
-        return;
-      }
       if (!file) throw new Error('Choose a source video file to upload.');
       const up = await this.api.createUpload(np.source);
       this.setState((s) => ({ projectId: up.projectId, project: up.project, route: 'processing', status: null, uploading: true, uploadPct: 0, transcript: null, clipsRes: null, selected: {}, pendingPreviewUrl: null, pendingFile: null, previewUrls: previewUrl ? { ...s.previewUrls, [up.projectId]: previewUrl } : s.previewUrls }));
@@ -634,7 +627,7 @@ class Component extends DCLogic {
     } finally { this.setState({ uploading: false }); this.setNp({ busy: false }); }
   }
   afterStart() {
-    this.setNp({ source: null, instruction: '', avoid: '', url: '', rights: false });
+    this.setNp({ source: null, instruction: '', avoid: '' });
     this.refreshMe(); this.pollStatus(); this.startPolling();
   }
 
@@ -1164,8 +1157,7 @@ class Component extends DCLogic {
     const unlimitedUsage = usage.limitMinutes === null;
     const remaining = usage.remainingMinutes;
     const srcMin = src ? Math.ceil(src.durationSec / 60) : 0;
-    const urlImportOn = !!(me && me.features.youtubeImport);
-    const canStart = !np.busy && !np.probing && (np.tab === 'upload' ? !!src : urlImportOn && !!np.url.trim() && np.rights);
+    const canStart = !np.busy && !np.probing && np.tab === 'upload' && !!src;
     const tabBtn = (id, label) => ({ label, pressed: String(np.tab === id), bg: np.tab === id ? 'var(--color-accent)' : 'transparent', fg: np.tab === id ? 'var(--color-bg)' : 'var(--color-text)', pick: () => { this.setNp({ tab: id, error: null, code: null }); if (id === 'story') this.loadStoryOptions(); } });
 
     // processing
@@ -1322,9 +1314,8 @@ class Component extends DCLogic {
       activeJobName: activeProj ? activeProj.name : '', activeJobStage: activeProj ? (STATUS_LABEL[activeProj.status] || '') + '…' : '',
       openActive: () => activeProj && this.openProject(activeProj),
       // new project
-      // The URL option is always shown; when the server has import off it explains why.
-      tabs: [tabBtn('upload', 'Upload video'), tabBtn('url', 'YouTube URL'), tabBtn('story', 'Story')],
-      isUploadTab: np.tab === 'upload', isUrlTab: np.tab === 'url', isStoryTab: np.tab === 'story', urlImportOff: !urlImportOn,
+      tabs: [tabBtn('upload', 'Upload video'), tabBtn('story', 'Story')],
+      isUploadTab: np.tab === 'upload', isStoryTab: np.tab === 'story',
       noSource: !src && !np.probing, probing: np.probing, hasSource: !!src,
       srcName: src ? src.title : '', srcFile: src ? src.fileName : '',
       srcSpecs: src ? [
@@ -1336,7 +1327,6 @@ class Component extends DCLogic {
       allowanceText: src ? (unlimitedUsage ? 'Unlimited monthly processing.' : 'Uses ' + srcMin + ' of your ' + remaining + ' remaining processing minutes this month.') : '',
       clearSource: () => { if (this.state.pendingPreviewUrl && typeof URL !== 'undefined') URL.revokeObjectURL(this.state.pendingPreviewUrl); this.setState({ pendingPreviewUrl: null, pendingFile: null }); this.setNp({ source: null, error: null, code: null }); },
       onFile: (e) => this.onFile(e),
-      npUrl: np.url, onUrl: (e) => this.setNp({ url: e.target.value }), npRights: np.rights, onRights: (e) => this.setNp({ rights: e.target.checked }),
       npError: np.error, npErrorCode: np.code,
       goals: GOALS.map((g) => ({ ...g, checked: String(np.goal === g.id), ring: np.goal === g.id ? 4 : 0, bg: np.goal === g.id ? 'var(--color-accent-100)' : 'transparent', pick: () => this.setNp({ goal: g.id }) })),
       npInstruction: np.instruction, instrCount: np.instruction.length, onInstruction: (e) => this.setNp({ instruction: e.target.value }),

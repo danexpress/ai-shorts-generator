@@ -69,11 +69,6 @@ class UploadRequest(RequestModel):
     hasAudio: bool
 
 
-class YoutubeRequest(RequestModel):
-    url: str = Field(max_length=2048)
-    rightsConfirmed: bool = False
-
-
 class SegmentEdit(RequestModel):
     id: str
     text: str = Field(min_length=1, max_length=2000)

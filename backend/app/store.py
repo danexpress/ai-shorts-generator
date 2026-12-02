@@ -281,7 +281,7 @@ class Store:
             },
             # Browsers echo this in X-CSRF-Token on unsafe cookie-authenticated requests.
             "csrfToken": auth_session.csrfToken if auth_session else None,
-            "features": {"youtubeImport": self.settings.youtube_import},
+            "features": {},
             "usage": self.usage(user),
             "activeJob": {
                 "id": job.id,

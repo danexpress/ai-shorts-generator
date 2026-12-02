@@ -82,25 +82,10 @@ fs.mkdirSync(output, { recursive: true });
     await capture("projects");
     await nav("New Project");
     await capture("new-project");
-    await page
-      .getByRole("button", { name: "YouTube URL", exact: true })
-      .click();
-    await page
-      .getByLabel("YouTube video URL")
-      .fill("https://www.youtube.com/watch?v=example");
     assert.equal(
-      await page.getByRole("button", { name: "Find my Shorts" }).isDisabled(),
-      true,
+      await page.getByRole("button", { name: "YouTube URL", exact: true }).count(),
+      0,
     );
-    await page.getByRole("checkbox").check();
-    assert.equal(
-      await page.getByRole("button", { name: "Find my Shorts" }).isEnabled(),
-      true,
-    );
-    await capture("youtube");
-    await page
-      .getByRole("button", { name: "Upload video", exact: true })
-      .click();
     await page.getByLabel("Choose a video to upload").setInputFiles(fixture);
     await page
       .getByLabel(/^What should the AI look for/)
@@ -347,7 +332,7 @@ fs.mkdirSync(output, { recursive: true });
     await page.getByLabel("Email address").waitFor();
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: login refresh/logout, desktop/mobile/tablet, light/dark, upload → analysis → transcript → regeneration → preview → 720p render → download, URL consent, project search/delete, keyboard tabs/dialog, social copy review/editing → explicit publish → partial failure → failed-only retry → success/history.",
+      "PASS: login refresh/logout, desktop/mobile/tablet, light/dark, upload → analysis → transcript → regeneration → preview → 720p render → download, no URL import, project search/delete, keyboard tabs/dialog, social copy review/editing → explicit publish → partial failure → failed-only retry → success/history.",
     );
     console.log(`Screenshots: ${output}`);
   } finally {

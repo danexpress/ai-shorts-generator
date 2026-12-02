@@ -21,13 +21,13 @@ Best moments shows Claude's highlight candidates with one engagement score (and,
 
 The API renders MP4 videos with burned-in karaoke captions in three caption styles, and exports TXT/JSON transcripts plus per-render SRT/ASS subtitle files. Burned-in hook text, watermark rendering and cover downloads are not implemented. Optional platform-specific social copy is now provided by the configured social copy service. Their requested UI surfaces are clearly marked unavailable. Unavailable branding controls sit in a compact disclosure so the primary workflow stays clear. The suggested hook can be copied for publishing; the UI does not fabricate platform-specific metadata or imply that disabled settings affect the exported video.
 
-Source retention is 24 hours; rendered files are retained for 7 days; analysis for 30 days. The upload contract accepts MP4/MOV/WebM, 30 seconds–3 hours, up to 4 GB. The YouTube URL option is always shown; it can start a project only when the backend enables import (`YOUTUBE_IMPORT=true`), and otherwise explains that import is turned off.
+Source retention is 24 hours; rendered files are retained for 7 days; analysis for 30 days. The upload contract accepts MP4/MOV/WebM, 30 seconds–3 hours, up to 4 GB.
 
 ## Verification
 
 `make test-frontend` runs the service contract tests and Node tests, including a real isolated FastAPI integration. No browser dependency is required for those checks. `make test` runs the backend suite, including FFmpeg export verification.
 
-`browser-smoke.cjs` is an optional real Chrome/Playwright test. It checks login restoration after refresh, logout, project search, URL consent, file upload, status transitions, transcript corrections, regeneration, video playback, 720p rendering, downloading, themes, responsive layouts, keyboard navigation, project deletion, action placement, and empty/loading/error states. It requires an **isolated** seeded backend with YouTube import enabled and a 30–60 second test MP4. It creates a test project and deletes it on successful completion; failed runs may leave a test project in that isolated database.
+`browser-smoke.cjs` is an optional real Chrome/Playwright test. It checks login restoration after refresh, logout, project search, the absence of a URL import option, file upload, status transitions, transcript corrections, regeneration, video playback, 720p rendering, downloading, themes, responsive layouts, keyboard navigation, project deletion, action placement, and empty/loading/error states. It requires an **isolated** seeded backend (`APP_ENV=test SEED_DEMO_DATA=true ALLOW_PASSWORD_LOGIN=true`) and a 30–60 second test MP4. It creates a test project and deletes it on successful completion; failed runs may leave a test project in that isolated database.
 
 Example (install test tools outside the app):
 
@@ -35,7 +35,7 @@ Example (install test tools outside the app):
 npm install --prefix /tmp/shorts-ui-tools playwright
 # In a separate terminal, from backend/:
 DATABASE_URL=sqlite+pysqlite:////tmp/shorts-ui-test.db \
-MEDIA_DIR=/tmp/shorts-ui-media YOUTUBE_IMPORT=true \
+MEDIA_DIR=/tmp/shorts-ui-media APP_ENV=test SEED_DEMO_DATA=true ALLOW_PASSWORD_LOGIN=true \
 uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8011
 # From the repository root, with make frontend running on port 3000:
 PLAYWRIGHT_MODULE=/tmp/shorts-ui-tools/node_modules/playwright \
