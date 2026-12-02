@@ -14,17 +14,17 @@ The default file is `backend/ai_shorts.db`, independent of the current working d
 
 `DATABASE_URL` accepts SQLAlchemy URLs. The engine, request-scoped sessions, ORM models, and queries use SQLAlchemy's cross-database APIs. SQLite connection settings are isolated in `app/database.py`. To use PostgreSQL later, install its DBAPI driver, configure a URL such as `postgresql+psycopg://user:password@host:5432/ai_shorts`, and apply schema migrations first. The default install includes SQLite's standard Python driver; a PostgreSQL driver is not included.
 
-The first server start creates the schema and demo rows. Set `SEED_DEMO_DATA=false` to disable demo seeding for a new database. Seeding runs once and only if no users exist; restarting does not overwrite or duplicate data. Schema changes require migrations: `create_all` creates missing tables but does not migrate existing ones.
+The first server start creates the schema. Demo rows are created only with `SEED_DEMO_DATA=true` (off by default, refused in production). Seeding runs once and only if no users exist; restarting does not overwrite or duplicate data. Schema changes require migrations: `create_all` creates missing tables but does not migrate existing ones.
 
 Sources are uploaded files only (MP4, MOV or WebM). There is no URL or YouTube import, and no downloader is installed. Projects created by the old YouTube import keep working until their source expires.
 
-Uploaded source videos are stored by default under `backend/media/sources/` using opaque filenames. Set `MEDIA_DIR` to change the storage root. Browser playback streams byte ranges through short-lived signed URLs, allowing seeking without downloading the whole file. Select a suggestion and choose **Render Short** to create a vertical 1080p MP4 (or call `POST /v1/projects/{id}/render` with resolution `720` or `1080`). By default the render fills the 9:16 canvas with a center crop (`framing: "crop"`) and burns in karaoke captions (see [Karaoke captions](#karaoke-captions)); `framing: "fit"` instead keeps the entire source frame and its proportions on black padding, and `captions: false` renders without captions. The backend stores rendered files under `backend/media/renders/` by default, exposes preview/download links in the project downloads, and removes rendered files after seven days or when the project is deleted. The bundled `imageio-ffmpeg` build is used by default (it includes libass, which burns in captions), falling back to an `ffmpeg` on your PATH. Captioned renders skip any FFmpeg without the libass `ass` filter, which some package-manager builds such as Homebrew's omit. Set `FFMPEG_BIN` to force a specific binary; for captions it must include libass. Set `MEDIA_SIGNING_KEY` to a private random value outside local development.
+Uploaded source videos are stored by default under `backend/media/sources/` using opaque filenames. Set `MEDIA_DIR` to change the storage root. Browser playback streams byte ranges through short-lived signed URLs, allowing seeking without downloading the whole file. Select a suggestion and choose **Render Short** to create a vertical 1080p MP4 (or call `POST /v1/projects/{id}/render` with resolution `720` or `1080`). By default the render fills the 9:16 canvas with a center crop (`framing: "crop"`) and burns in karaoke captions (see [Karaoke captions](#karaoke-captions)); `framing: "fit"` instead keeps the entire source frame and its proportions on black padding, and `captions: false` renders without captions. The backend stores rendered files under `backend/media/renders/` by default, exposes preview/download links in the project downloads, and removes rendered files after seven days or when the project is deleted. The bundled `imageio-ffmpeg` build is used by default (it includes libass, which burns in captions), falling back to an `ffmpeg` on your PATH. Captioned renders skip any FFmpeg without the libass `ass` filter, which some package-manager builds such as Homebrew's omit. Set `FFMPEG_BIN` to force a specific binary; for captions it must include libass. Media links are signed with `MEDIA_SIGNING_KEY`, which production requires (32+ random characters; see [Security defaults](#security-defaults)).
 
 Use one application process with SQLite for local development. SQLite serializes writes, and demo jobs advance as API requests arrive. PostgreSQL can be used for a multi-process deployment after adding its driver and migrations.
 
 ## Demo accounts
 
-All seeded accounts use `DemoPass123!`. Passwords are individually hashed with Argon2id.
+Demo accounts exist only when `SEED_DEMO_DATA=true`, and signing in with them needs `ALLOW_PASSWORD_LOGIN=true`; both are off by default. For a local demo, put both in `backend/.env`. All seeded accounts use `DemoPass123!`. Passwords are individually hashed with Argon2id.
 
 | Email | Access / seeded content |
 | --- | --- |
@@ -36,9 +36,27 @@ All seeded accounts use `DemoPass123!`. Passwords are individually hashed with A
 
 These credentials are for local development only.
 
+## Security defaults
+
+`APP_ENV` is `development` (default), `test` or `production`. The API and both workers check their configuration at startup and refuse to run when it is unsafe:
+
+| Setting | Default | Production |
+| --- | --- | --- |
+| `SEED_DEMO_DATA` | `false` | Must be off. Startup also fails if the database contains any of the demo accounts. |
+| `ALLOW_PASSWORD_LOGIN` | `false` | Leave off; use Google Sign-In. |
+| `MEDIA_SIGNING_KEY` | Development: a random key saved once in `MEDIA_DIR/.dev-media-signing-key` (owner-only) and shared by the API and workers. Test: a new random key per run. | Required, at least 32 characters (`openssl rand -base64 48`). There is no built-in fallback. |
+
+**Uploads are measured on the server.** After the file is stored, `ffprobe` (or the bundled ffmpeg when ffprobe isn't installed) checks the container (MP4/MOV or WebM), the video codec (H.264, HEVC, VP8, VP9, AV1, MPEG-4 or ProRes), that there is an audio stream, that the first frame decodes, and that the real duration is 30 seconds to 3 hours. Rejected files are deleted (`415 UNSUPPORTED_MEDIA`, `422 SOURCE_TOO_SHORT`/`SOURCE_TOO_LONG`/`MEDIA_PROBE_FAILED`). The measured duration replaces the one the browser reported, and the processing-minutes quota and charge use it.
+
+**Monthly AI allowance.** Regenerating moments, writing or rewriting a Story script, and each Story scene or full preview use one AI action. Each creator gets `AI_MONTHLY_ACTIONS` per calendar month (UTC, default 100; `users.ai_limit_monthly` overrides it per user; unlimited-usage users have no cap). Over the allowance the request returns `402 AI_LIMIT_REACHED`; a request that fails for another reason is not charged. Regenerating moments is also limited to 3 per minute, Story scripts to 6 and previews to 30. The first analysis of an upload is covered by its processing minutes. Token usage from every highlight and Story script model call (including failed ones) is stored in `ai_usage`, and `GET /v1/usage` and the Usage page show this month's actions and tokens.
+
+**Retention runs on a schedule.** The API deletes expired sources (24 hours after processing), renders (7 days) and analyses (30 days) every `RETENTION_INTERVAL_SECONDS` (default 300; `0` turns the schedule off), as well as on requests.
+
+**No URL import.** Sources are uploaded files only; the YouTube import and its yt-dlp dependency were removed.
+
 ## Authentication
 
-Browsers sign in with **Google** (when configured) or, while `ALLOW_PASSWORD_LOGIN=true` (the default, for the demo accounts and local development), with email and password. Turn password login off in production.
+Browsers sign in with **Google** (when configured) or, only while `ALLOW_PASSWORD_LOGIN=true` (off by default; for the demo accounts and local development), with email and password. Failed password logins are throttled: 5 failures for one email within 15 minutes lock that email, and 20 from one IP lock that IP, each for 15 minutes (`429 LOGIN_LOCKED` with `Retry-After`). Behind a reverse proxy, run uvicorn with `--proxy-headers` (and `--forwarded-allow-ips`) so the client IP is the visitor's, not the proxy's.
 
 **Google Sign-In** is the OpenID Connect authorization-code flow with PKCE (`app/google_auth.py`):
 
