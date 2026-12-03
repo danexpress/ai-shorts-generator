@@ -13,11 +13,12 @@ FRONTEND_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))frontend
 # backend/.env configures the servers when present. Tests deliberately don't load it.
 ENV_FILE := $(if $(wildcard $(BACKEND_DIR)/.env),--env-file .env)
 
-.PHONY: help install run frontend test test-frontend lint format worker
+.PHONY: help install run frontend test test-frontend lint format worker factory
 
 help:
 	@echo "make run      Start the backend (auto-reload) and the video processing worker"
 	@echo "make worker   Run the social publishing worker (same environment as backend)"
+	@echo "make factory  Run Clip Factory: intake, transcription, mining and renders"
 	@echo "make install  Install backend dependencies (EXTRAS=\"--extra kokoro\" by default)"
 	@echo "make frontend Serve the frontend at http://localhost:$(FRONTEND_PORT) (run in a second terminal)"
 	@echo "make test     Run backend tests"
@@ -25,6 +26,10 @@ help:
 	@echo "make lint     Check code style and formatting"
 	@echo "make format   Format backend code and tests"
 	@echo "Override server settings: make run HOST=127.0.0.1 PORT=8001"
+
+# Clip Factory: watched folders -> transcription -> moment mining -> variant renders.
+factory:
+	cd "$(BACKEND_DIR)" && $(UV) run --locked $(ENV_FILE) python -m app.factory
 
 # Social publishing worker. (Video processing runs with `make run`.)
 worker:

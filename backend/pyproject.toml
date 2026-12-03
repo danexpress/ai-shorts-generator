@@ -35,6 +35,9 @@ kokoro = [
 images = [
     "mflux>=0.24 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
 ]
+hf = [
+    "huggingface-hub>=1.0",
+]
 
 [dependency-groups]
 dev = [

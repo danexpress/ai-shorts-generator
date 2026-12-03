@@ -44,11 +44,21 @@ class Abandoned(Exception):
 
 
 class ProcessingWorker:
-    def __init__(self, database, settings, transcriber=None, clock=time.time, highlight_model=None):
+    def __init__(
+        self,
+        database,
+        settings,
+        transcriber=None,
+        clock=time.time,
+        highlight_model=None,
+        mining_models=None,
+    ):
         self.database, self.settings, self.clock = database, settings, clock
         self._transcriber = transcriber
         # Factory for a fresh highlight model per job (usage is tracked per job).
         self.highlight_model = highlight_model or (lambda: build_model(settings))
+        # Factory for the (cheap, strong) moment-mining models of a Clip Factory source.
+        self.mining_models = mining_models or (lambda: _mining_models(settings))
         self.owner = oid("pworker")[:40]
         self.heartbeat_seconds = 15
 
@@ -190,6 +200,13 @@ class ProcessingWorker:
         )
 
     def analyze(self, job_id):
+        from ..factory.pipeline import is_factory_project, mine_job
+
+        with self.database.transaction() as db:
+            job = self.owned_job(db, job_id, "analyzing")
+            factory = is_factory_project(db, job.projectId)
+        if factory:  # watched-folder footage: Clip Factory moment mining
+            return mine_job(self, job_id)
         if self.settings.highlight_model == "demo":
             return self.demo_analyze(job_id)
         started = time.monotonic()
@@ -331,3 +348,9 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def _mining_models(settings):
+    from ..factory.pipeline import mining_models
+
+    return mining_models(settings)

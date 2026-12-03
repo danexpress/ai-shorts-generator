@@ -206,3 +206,31 @@ def with_disclosure(ass: str | None, text: str, end: float, preset_id: str | Non
         lines.pop()
     lines += [event, ""]
     return "\n".join(lines)
+
+
+HOOK_SECONDS = 4.0  # on-screen hook text shows over the opening of the clip
+
+
+def with_hook(ass: str | None, text: str, end: float, preset_id: str | None = None) -> str:
+    """Add a bold on-screen hook line in the upper third from 0 s to `end`.
+
+    It sits below the disclosure band (if any) and above the karaoke captions, wrapping
+    within the safe margins of the platforms' UI.
+    """
+    from .presets import get_preset
+
+    preset = get_preset(preset_id)
+    if ass is None:
+        ass = build_ass([], preset, 0)
+    style = (
+        f"Style: Hook,{preset.font_name},76,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,"
+        "0,0,0,0,100,100,0,0,1,7,2,8,90,90,330,1"
+    )
+    lines = ass.split("\n")
+    index = next(i for i, line in enumerate(lines) if line.startswith("Style: "))
+    lines.insert(index + 1, style)
+    event = f"Dialogue: 2,{ass_time(0)},{ass_time(end)},Hook,,0,0,0,,{escape_ass(text)}"
+    while lines and lines[-1] == "":
+        lines.pop()
+    lines += [event, ""]
+    return "\n".join(lines)

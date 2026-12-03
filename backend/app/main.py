@@ -16,6 +16,7 @@ from .config import Settings
 from .database import Database
 from .db_models import DatabaseState, UserRecord
 from .errors import ApiError, error_response
+from .factory.service import FactoryService
 from .google_auth import GoogleOIDC
 from .media_probe import probe_source
 from .models import ErrorResponse
@@ -25,6 +26,7 @@ from .routers import (
     auth,
     campaigns,
     captions,
+    factory,
     media,
     projects,
     renders,
@@ -122,6 +124,7 @@ def create_app(
         database, settings, app.state.social_accounts, clock
     )
     app.state.campaigns = CampaignService(database, settings, clock)
+    app.state.factory = FactoryService(database, settings, clock)
     app.state.social_autopost = AutopostService(
         database, app.state.social_publishing, app.state.social_copy, clock
     )
@@ -197,6 +200,7 @@ def create_app(
         usage.router,
         social.router,
         campaigns.router,
+        factory.router,
         story.router,
     ):
         app.include_router(router)

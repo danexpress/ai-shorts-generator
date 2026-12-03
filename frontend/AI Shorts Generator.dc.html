@@ -14,6 +14,7 @@
 <script src="./components.js"></script>
 <script src="./story-ui.js"></script>
 <script src="./campaign-ui.js"></script>
+<script src="./factory-ui.js"></script>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -40,6 +41,8 @@ const PLATFORMS = ['youtube', 'tiktok', 'x', 'instagram'];
 // Clipper Mode: campaigns, their brief draft and compliance checks.
 const CAMPAIGNS_EMPTY = () => ({ list: [], loaded: false, loading: false, error: null, busy: false, currentId: null, form: null, brief: '', extraction: null, renders: {}, checks: {}, inputs: {}, exports: {}, posts: [] });
 const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', cpm: null, max_payout_per_clip: null, min_views: null, allowed_platforms: [], required_text: [], required_hashtags: [], required_mentions: [], required_links: [], disclosure_text: '', disclosure_placement: 'none', disclosure_seconds: 3, banned_styles: '', min_seconds: null, max_seconds: null, pre_approval: false, repost_limit: 1, status: 'draft', notes: '', brief: null });
+// Clip Factory: watched folders, sources, mined moments and variants.
+const FACTORY_EMPTY = () => ({ data: null, loading: false, error: null, busy: false, campaignId: '', projectId: null, moments: [], folder: { kind: 'local', path: '', prefix: '', endpointUrl: '', campaignId: '' } });
 // Auto-posting queue: the empty state, also used on sign-out.
 const AUTOPOST_EMPTY = () => ({ loading: false, error: null, busy: false, data: null, form: null, selected: {}, approved: false, creator: null });
 const idem = () => 'idem_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -79,7 +82,7 @@ class Component extends DCLogic {
     publishing: {loading:false, busy:false, error:null, copy:{}, selected:{}, settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}}, history:[], batch:null, creator:null, creatorError:null},
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
     autopost: AUTOPOST_EMPTY(),
-    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null,
+    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(),
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
     transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [], usageAi: null,
     np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
@@ -195,7 +198,7 @@ class Component extends DCLogic {
       publishing: {loading:false,busy:false,error:null,copy:{},selected:{},settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}},history:[],batch:null,creator:null,creatorError:null},
       social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
       autopost: AUTOPOST_EMPTY(),
-      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null,
+      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(),
       projects: [], projectId: null, project: null, status: null, uploading: false, uploadPct: 0,
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
       renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], usageAi: null, captionFiles: {},
@@ -265,6 +268,7 @@ class Component extends DCLogic {
     if (route === 'socialAccounts') this.loadSocialAccounts();
     if (route === 'autopost') this.loadAutopost();
     if (route === 'campaigns') this.loadCampaigns();
+    if (route === 'factory') { this.loadFactory(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
   }
   async loadSocialAccounts() {
     const epoch = this.sessionRequest;
@@ -436,6 +440,32 @@ class Component extends DCLogic {
     catch(e) { if(version===this.publishVersion&&!this.handleAuth(e)) this.setState(s=>({publishing:{...s.publishing,error:e.message}})); }
     finally { if(version===this.publishVersion) this.setState(s=>({publishing:{...s.publishing,busy:false}})); }
   }
+  // ---------- Clip Factory ----------
+  factoryState(patch) { this.setState(s => ({ factory: { ...s.factory, ...(typeof patch === 'function' ? patch(s.factory) : patch) } })); }
+  async factoryCall(call, after) {
+    if (this.state.factory.busy) return;
+    const epoch = this.sessionRequest;
+    this.factoryState({ busy: true, error: null });
+    try { const result = await call(); if (epoch === this.sessionRequest && !this.disposed && after) after(result); return result; }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.factoryState({ error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.factoryState({ busy: false }); }
+  }
+  async loadFactory() {
+    const epoch = this.sessionRequest;
+    this.factoryState({ loading: true, error: null });
+    try { const data = await this.api.getFactory(undefined, { query: { campaignId: this.state.factory.campaignId || null } }); if (epoch === this.sessionRequest) this.factoryState({ data, loading: false }); }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.factoryState({ loading: false, error: e.message }); }
+  }
+  addWatchFolder() {
+    const f = this.state.factory.folder;
+    const body = { campaignId: f.campaignId, kind: f.kind, path: f.path.trim(), ...(f.kind === 's3' ? { prefix: f.prefix.trim() || null, endpointUrl: f.endpointUrl.trim() || null } : {}) };
+    return this.factoryCall(() => this.api.addWatchFolder(body), data => this.factoryState(x => ({ data, folder: { ...x.folder, path: '', prefix: '' } })));
+  }
+  removeWatchFolder(id) { return this.factoryCall(() => this.api.removeWatchFolder(id), data => this.factoryState({ data })); }
+  scanFactory() { return this.factoryCall(() => this.api.scanWatchFolders(), data => { this.factoryState({ data }); this.notify('Folders scanned.'); }); }
+  openMoments(projectId) { this.factoryState({ projectId, moments: [] }); return this.factoryCall(() => this.api.listMoments(projectId), moments => this.factoryState({ moments })); }
+  approveMoment(id) { return this.factoryCall(() => this.api.approveMoment(id), moments => this.factoryState({ moments })); }
+
   // ---------- Clipper Mode: campaigns ----------
   campaignState(patch) { this.setState(s => ({ campaigns: { ...s.campaigns, ...(typeof patch === 'function' ? patch(s.campaigns) : patch) } })); }
   async loadCampaigns() {
@@ -1510,11 +1540,15 @@ class Component extends DCLogic {
       testSummary: tr.length ? (tr.length - failed) + ' passed · ' + failed + ' failed · ' + tr.length + ' of ' + total + ' run' : total + ' tests against the mock backend and HTTP client. Each test builds its own isolated backend with a fake clock.',
       toast: s.toast,
     };
-    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
+    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', factory: 'Clip Factory', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
     Object.assign(values, {
       publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), selectPublishAccount: (p,id) => this.selectPublishAccount(p,id), publishAccountId: p => this.publishAccount(p)?.id, generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
       story: this.storyView(),
       publishBack: () => (s.result?.fromAutopost ? this.go('autopost') : s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
+      factory: s.factory, loadFactory: () => this.loadFactory(), editFactoryFolder: patch => this.factoryState(f => ({ folder: { ...f.folder, ...patch } })),
+      addWatchFolder: () => this.addWatchFolder(), removeWatchFolder: id => this.removeWatchFolder(id), scanFactory: () => this.scanFactory(),
+      openMoments: id => this.openMoments(id), approveMoment: id => this.approveMoment(id), closeMoments: () => this.factoryState({ projectId: null, moments: [] }),
+      filterFactory: id => { this.factoryState({ campaignId: id }); setTimeout(() => this.loadFactory(), 0); },
       campaignProjects: s.projects.filter(p => p.sourceType === 'upload' && p.status !== 'deleted').map(p => ({ id: p.id, name: p.name })),
       campaigns: s.campaigns, loadCampaigns: () => this.loadCampaigns(), newCampaign: () => this.newCampaign(), editCampaign: c => this.editCampaign(c),
       editCampaignForm: patch => this.editCampaignForm(patch), setCampaignBrief: brief => this.campaignState({ brief }), extractBrief: () => this.extractBrief(), saveCampaign: () => this.saveCampaign(),

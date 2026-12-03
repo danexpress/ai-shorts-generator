@@ -3566,6 +3566,214 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory:
+    get:
+      tags:
+      - Clip Factory
+      summary: Overview
+      description: Watched folders, imported sources, clips in each stage and today's spend.
+      operationId: getFactory
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaignId
+        in: query
+        required: false
+        schema:
+          title: Campaignid
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FactoryOverview'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/folders:
+    post:
+      tags:
+      - Clip Factory
+      summary: Add Folder
+      description: Watch a local folder (under WATCH_FOLDER_ROOT) or an S3/Spaces prefix for a campaign.
+      operationId: addWatchFolder
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FactoryFolderRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FactoryOverview'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/folders/{id}:
+    delete:
+      tags:
+      - Clip Factory
+      summary: Remove Folder
+      operationId: removeWatchFolder
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FactoryOverview'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/scan:
+    post:
+      tags:
+      - Clip Factory
+      summary: Scan
+      description: Scan the watched folders now instead of waiting for the next pass.
+      operationId: scanWatchFolders
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FactoryOverview'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/projects/{id}/moments:
+    get:
+      tags:
+      - Clip Factory
+      summary: Moments
+      description: Mined moments of a source, best first, with scores, reasons and variants.
+      operationId: listMoments
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FactoryMomentView'
+                title: Response Listmoments
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/moments/{id}/approve:
+    post:
+      tags:
+      - Clip Factory
+      summary: Approve
+      description: 'Approve a moment for rendering: its variants are planned and queued.'
+      operationId: approveMoment
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FactoryMomentView'
+                title: Response Approvemoment
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -8020,6 +8228,288 @@ components:
           nullable: true
       type: object
       title: SocialAccountLabel
+    FactoryFolderRequest:
+      properties:
+        campaignId:
+          type: string
+          maxLength: 40
+          minLength: 1
+          title: Campaignid
+        kind:
+          type: string
+          pattern: ^(local|s3)$
+          title: Kind
+        path:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Path
+        prefix:
+          title: Prefix
+          type: string
+          maxLength: 500
+          nullable: true
+        endpointUrl:
+          title: Endpointurl
+          type: string
+          maxLength: 500
+          nullable: true
+        region:
+          title: Region
+          type: string
+          maxLength: 40
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - campaignId
+      - kind
+      - path
+      title: FactoryFolderRequest
+    FactoryFolderView:
+      properties:
+        id:
+          type: string
+          title: Id
+        campaign_id:
+          type: string
+          title: Campaign Id
+        kind:
+          type: string
+          title: Kind
+        path:
+          type: string
+          title: Path
+        prefix:
+          title: Prefix
+          type: string
+          nullable: true
+        endpoint_url:
+          title: Endpoint Url
+          type: string
+          nullable: true
+        last_scan_at:
+          title: Last Scan At
+          type: integer
+          nullable: true
+        last_error:
+          title: Last Error
+          type: string
+          nullable: true
+      type: object
+      required:
+      - id
+      - campaign_id
+      - kind
+      - path
+      - prefix
+      - endpoint_url
+      - last_scan_at
+      - last_error
+      title: FactoryFolderView
+    FactoryMomentView:
+      properties:
+        id:
+          type: string
+          title: Id
+        project_id:
+          type: string
+          title: Project Id
+        campaign_id:
+          type: string
+          title: Campaign Id
+        start:
+          type: number
+          title: Start
+        end:
+          type: number
+          title: End
+        hook:
+          type: string
+          title: Hook
+        hooks:
+          items:
+            type: string
+          type: array
+          title: Hooks
+        scores:
+          additionalProperties: true
+          type: object
+          title: Scores
+        score:
+          type: number
+          title: Score
+        reason:
+          type: string
+          title: Reason
+        tier:
+          type: string
+          title: Tier
+        rank:
+          type: integer
+          title: Rank
+        status:
+          type: string
+          title: Status
+        variants:
+          items:
+            $ref: '#/components/schemas/FactoryVariantView'
+          type: array
+          title: Variants
+      type: object
+      required:
+      - id
+      - project_id
+      - campaign_id
+      - start
+      - end
+      - hook
+      - hooks
+      - scores
+      - score
+      - reason
+      - tier
+      - rank
+      - status
+      - variants
+      title: FactoryMomentView
+    FactoryOverview:
+      properties:
+        folders:
+          items:
+            $ref: '#/components/schemas/FactoryFolderView'
+          type: array
+          title: Folders
+        sources:
+          items:
+            $ref: '#/components/schemas/FactorySourceView'
+          type: array
+          title: Sources
+        stages:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Stages
+        cost_today_usd:
+          type: number
+          title: Cost Today Usd
+        watch_root:
+          type: string
+          title: Watch Root
+      type: object
+      required:
+      - folders
+      - sources
+      - stages
+      - cost_today_usd
+      - watch_root
+      title: FactoryOverview
+    FactorySourceView:
+      properties:
+        id:
+          type: string
+          title: Id
+        campaign_id:
+          type: string
+          title: Campaign Id
+        name:
+          type: string
+          title: Name
+        status:
+          type: string
+          title: Status
+        error:
+          title: Error
+          type: string
+          nullable: true
+        project_id:
+          title: Project Id
+          type: string
+          nullable: true
+        project_status:
+          title: Project Status
+          type: string
+          nullable: true
+        moments:
+          type: integer
+          title: Moments
+        created_at:
+          type: integer
+          title: Created At
+      type: object
+      required:
+      - id
+      - campaign_id
+      - name
+      - status
+      - error
+      - project_id
+      - project_status
+      - moments
+      - created_at
+      title: FactorySourceView
+    FactoryVariantView:
+      properties:
+        id:
+          type: string
+          title: Id
+        number:
+          type: integer
+          title: Number
+        hook_text:
+          type: string
+          title: Hook Text
+        caption_preset:
+          type: string
+          title: Caption Preset
+        start:
+          type: number
+          title: Start
+        end:
+          type: number
+          title: End
+        opening_offset:
+          type: number
+          title: Opening Offset
+        status:
+          type: string
+          title: Status
+        render_id:
+          title: Render Id
+          type: string
+          nullable: true
+        backend:
+          title: Backend
+          type: string
+          nullable: true
+        render_seconds:
+          title: Render Seconds
+          type: number
+          nullable: true
+        cost_usd:
+          title: Cost Usd
+          type: number
+          nullable: true
+        error:
+          title: Error
+          type: string
+          nullable: true
+      type: object
+      required:
+      - id
+      - number
+      - hook_text
+      - caption_preset
+      - start
+      - end
+      - opening_offset
+      - status
+      - render_id
+      - backend
+      - render_seconds
+      - cost_usd
+      - error
+      title: FactoryVariantView
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

@@ -155,7 +155,7 @@ def campaign_render(client, headers, clock, monkeypatch):
 
     monkeypatch.setattr(renders, "render_short", lambda s, d, *a, **k: d.write_bytes(b"video"))
     hashes = [f"{i:016x}" for i in range(0, 12 * 0x1111, 0x1111)][:12]
-    monkeypatch.setattr(renders, "frame_hashes", lambda path, ffmpeg: list(hashes))
+    monkeypatch.setattr("app.rendering.frame_hashes", lambda path, ffmpeg: list(hashes))
 
     def make(body=CAMPAIGN):
         campaign = client.post("/v1/campaigns", headers=headers, json=body).json()

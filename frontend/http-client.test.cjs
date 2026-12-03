@@ -602,6 +602,36 @@ test('publishing uses the chosen account when a platform has several', async t =
   assert.equal(calls[0].targets[0].social_account_id, 'acct-tiktok-2');
 });
 
+test('clip factory: folders, scanning, moments and approval go through the API', async t => {
+  const calls = [];
+  const overview = { folders: [], sources: [{ id: 'src_1', campaign_id: 'cmp_1', name: 'ep.mp4', status: 'imported', error: null, project_id: 'prj_1', project_status: 'ready', moments: 3, created_at: 1 }], stages: { sources_ready: 1 }, cost_today_usd: 0.01, watch_root: '/Users/me/ClipFactory' };
+  const moments = [{ id: 'mom_1', rank: 1, score: 8.2, hook: 'Best', hooks: ['Best'], scores: { hook: 9 }, reason: 'Great.', tier: 'escalated', status: 'candidate', start: 0, end: 12, variants: [] }];
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [{ id: 'cmp_1', name: 'Acme', sources: [], accounts: [] }],
+    getFactory: async (body, opts) => { calls.push(['get', opts.query]); return overview; },
+    addWatchFolder: async (body) => { calls.push(['add', body]); return { ...overview, folders: [{ id: 'wf_1', campaign_id: 'cmp_1', kind: 'local', path: '/Users/me/ClipFactory/acme' }] }; },
+    scanWatchFolders: async () => { calls.push(['scan']); return overview; },
+    listMoments: async (id) => { calls.push(['moments', id]); return moments; },
+    approveMoment: async (id) => { calls.push(['approve', id]); return [{ ...moments[0], status: 'approved', variants: [{ id: 'var_1' }] }]; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.go('factory');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.state.factory.data.watch_root, '/Users/me/ClipFactory');
+  page.factoryState(f => ({ folder: { ...f.folder, campaignId: 'cmp_1', path: ' acme ' } }));
+  await page.addWatchFolder();
+  assert.equal(JSON.stringify(calls.find(c => c[0] === 'add')[1]), JSON.stringify({ campaignId: 'cmp_1', kind: 'local', path: 'acme' }));
+  assert.equal(page.state.factory.folder.path, '');
+  await page.scanFactory();
+  await page.openMoments('prj_1');
+  assert.equal(page.state.factory.moments[0].hook, 'Best');
+  await page.approveMoment('mom_1');
+  assert.equal(page.state.factory.moments[0].status, 'approved');
+  assert.deepEqual(calls.map(c => c[0]).filter(c => c !== 'get'), ['add', 'scan', 'moments', 'approve']);
+});
+
 test('the usage page shows this month\'s AI actions and tokens', async t => {
   const ai = { usedActions: 7, limitActions: 100, remainingActions: 93, inputTokens: 12000, outputTokens: 3400 };
   const api = { me: async () => session, listProjects: async () => [], getUsage: async () => ({ usedMinutes: 1, limitMinutes: 60, remainingMinutes: 59, entries: [], ai }) };

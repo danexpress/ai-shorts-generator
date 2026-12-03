@@ -1,22 +1,20 @@
 """Authenticated render creation for selected suggestions."""
 
-import re
 import uuid
 
 from fastapi import APIRouter, Request
 from sqlalchemy import select
 
 from ..auth import StoreDep, UserDep
-from ..campaigns.db_models import ClipFingerprintRecord
-from ..campaigns.fingerprint import frame_hashes
 from ..campaigns.service import require_render_compliance
 from ..captions.formats import with_disclosure
 from ..captions.presets import FONTS_DIR, PRESETS
 from ..captions.service import render_captions, track_view
-from ..db_models import RenderRecord, UploadRecord
+from ..db_models import UploadRecord
 from ..errors import ApiError
 from ..models import RenderedClip, RenderRequest
-from ..renderer import RendererUnavailable, RenderFailed, ffmpeg_path, render_short
+from ..renderer import RendererUnavailable, RenderFailed, render_short
+from ..rendering import record_render
 from ..social.copy import render_context
 from .media import media_signature
 
@@ -91,41 +89,21 @@ def render_project_clip(
         raise ApiError("RENDER_FAILED", "The video could not be rendered. Try again.", 422)
 
     now = store.now()
-    base = re.sub(r"[^a-zA-Z0-9_-]+", "-", project.name).strip("-").lower() or "short"
-    hook = re.sub(r"[^a-zA-Z0-9_-]+", "-", clip["hook"]).strip("-").lower()[:48].strip("-")
-    filename = f"{base}-{hook or 'short'}-{body.resolution}p.mp4"
-    expires_at = now + store.settings.render_retention_days * 86_400_000
-    record = RenderRecord(
-        id=render_id,
-        projectId=id,
-        userId=user.id,
-        clipId=body.clipId,
-        storedName=stored_name,
-        fileName=filename,
+    record = record_render(
+        store.db,
+        store.settings,
+        render_id=render_id,
+        project=project,
+        user_id=user.id,
+        clip={**clip, "id": body.clipId},
+        destination=destination,
         resolution=body.resolution,
-        durationSec=clip["duration"],
-        sizeBytes=destination.stat().st_size,
-        createdAt=now,
-        expiresAt=expires_at,
         framing=body.framing,
         captions=captions[1] if captions else None,
         disclosure=disclosure,
+        now=now,
     )
-    store.db.add(record)
-    # Fingerprint every render (source range + per-second perceptual hashes), so a clip
-    # can't be posted to two campaigns or reposted beyond a brief's limit.
-    store.db.add(
-        ClipFingerprintRecord(
-            render_id=render_id,
-            user_id=user.id,
-            project_id=id,
-            source_start=clip["start"],
-            source_end=clip["end"],
-            hashes=frame_hashes(destination, ffmpeg_path(store.settings.ffmpeg_binary)),
-            created_at=now,
-        )
-    )
-    store.db.flush()
+    filename, expires_at = record.fileName, record.expiresAt
     try:
         render_context(store.db, record)
     except ApiError:

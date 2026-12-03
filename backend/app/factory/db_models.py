@@ -1,0 +1,123 @@
+"""Clip Factory tables (additive). Each stage keeps its state on its own rows, claimed
+with leases like the other workers, so a restarted runner continues where it stopped."""
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ..db_models import Base
+
+
+class WatchFolderRecord(Base):
+    """A folder (local path, or an S3/Spaces bucket prefix) whose new videos become a
+    campaign's footage. S3 credentials come from the environment, never the database."""
+
+    __tablename__ = "watch_folders"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(10))  # local | s3
+    path: Mapped[str] = mapped_column(Text)  # local directory, or bucket name
+    prefix: Mapped[str | None] = mapped_column(Text)
+    endpoint_url: Mapped[str | None] = mapped_column(Text)  # e.g. DigitalOcean Spaces
+    region: Mapped[str | None] = mapped_column(String(40))
+    last_scan_at: Mapped[int | None] = mapped_column(BigInteger)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class SourceFileRecord(Base):
+    """A video found in a watched folder. The content hash means a file is imported (and
+    transcribed) once, whatever it is called or wherever it appears again."""
+
+    __tablename__ = "source_files"
+    __table_args__ = (UniqueConstraint("user_id", "sha256", name="uq_source_file_content"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(String(40), index=True)
+    folder_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    name: Mapped[str] = mapped_column(Text)
+    remote_key: Mapped[str | None] = mapped_column(Text)  # S3 key + ETag seen, to skip re-download
+    sha256: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int] = mapped_column(BigInteger)
+    project_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    # imported (project created, transcription queued) | rejected (with error)
+    status: Mapped[str] = mapped_column(String(20))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class MomentRecord(Base):
+    """A ranked candidate moment from moment mining, with its scores and reasons."""
+
+    __tablename__ = "moments"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(String(40), index=True)
+    project_id: Mapped[str] = mapped_column(String(40), index=True)
+    clip_id: Mapped[str] = mapped_column(String(40))  # the matching suggestion in the project
+    start: Mapped[float] = mapped_column(Float)
+    end: Mapped[float] = mapped_column(Float)
+    hook: Mapped[str] = mapped_column(Text)
+    hooks: Mapped[list] = mapped_column(JSON)  # on-screen hook lines for variants
+    scores: Mapped[dict] = mapped_column(JSON)  # hook, clarity, campaign_fit, length_fit (0–10)
+    score: Mapped[float] = mapped_column(Float, index=True)  # weighted total (0–10)
+    reason: Mapped[str] = mapped_column(Text)
+    tier: Mapped[str] = mapped_column(String(10))  # cheap | escalated
+    rank: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20))  # candidate | approved | rejected
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class VariantRecord(Base):
+    """One way of cutting an approved moment. All variants of a moment share its source
+    range, so fingerprinting treats them as one clip: one is scheduled, never several."""
+
+    __tablename__ = "variants"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    moment_id: Mapped[str] = mapped_column(ForeignKey("moments.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(String(40), index=True)
+    project_id: Mapped[str] = mapped_column(String(40), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    hook_text: Mapped[str] = mapped_column(Text)
+    caption_preset: Mapped[str] = mapped_column(String(40))
+    start: Mapped[float] = mapped_column(Float)
+    end: Mapped[float] = mapped_column(Float)
+    opening_offset: Mapped[float] = mapped_column(Float)
+    # queued | rendering | rendered | failed
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    render_id: Mapped[str | None] = mapped_column(String(40))
+    backend: Mapped[str | None] = mapped_column(String(20))
+    render_seconds: Mapped[float | None] = mapped_column(Float)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    attempts: Mapped[int] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    lease_owner: Mapped[str | None] = mapped_column(String(40))
+    lease_until: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class CostRecord(Base):
+    """Money spent per day and stage (AI tokens, GPU/remote render time)."""
+
+    __tablename__ = "factory_costs"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)  # UTC date
+    stage: Mapped[str] = mapped_column(String(20))  # mining | render | qa | …
+    kind: Mapped[str] = mapped_column(String(10))  # ai | gpu | cpu
+    amount_usd: Mapped[float] = mapped_column(Float)
+    ref_id: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[int] = mapped_column(BigInteger)

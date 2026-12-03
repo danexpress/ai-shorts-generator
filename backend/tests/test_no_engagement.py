@@ -102,3 +102,39 @@ def test_the_pattern_catches_what_it_should():
         assert ENGAGEMENT.search(sample), sample
     for allowed in ["allow_comment", "comment_disabled", "allow_duet", "Allow comments"]:
         assert not ENGAGEMENT.search(allowed), allowed
+
+
+# Posting goes through official platform APIs or the creator's own manual upload only.
+AUTOMATION = re.compile(
+    r"""
+    \b(playwright|selenium|puppeteer|pyppeteer|undetected[_-]chromedriver|webdriver)\b
+    | anti[\s_-]?detect | fingerprint[\s_-]?spoof | spoof(ed|ing)?[\s_-]?(user[\s_-]?agent|device)
+    | rotat(e|ing)[\s_-]?prox(y|ies) | residential[\s_-]?prox | proxy[\s_-]?pool
+    | account[\s_-]?farm | bulk[\s_-]?accounts? | sock[\s_-]?puppet
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def test_no_browser_automation_proxies_or_account_farming_in_the_app():
+    files = [
+        *(ROOT / "backend" / "app").rglob("*.py"),
+        *(ROOT / "backend" / "clipper").rglob("*.py"),
+        *(ROOT / "frontend").glob("*.js"),
+        *(ROOT / "frontend").glob("*.html"),
+    ]
+    offenders = [
+        f"{path.relative_to(ROOT)}: {match.group(0)}"
+        for path in files
+        for match in AUTOMATION.finditer(path.read_text(errors="ignore"))
+    ]
+    assert offenders == []
+    dependencies = (ROOT / "backend" / "pyproject.toml").read_text().lower()
+    for package in ("playwright", "selenium", "puppeteer", "undetected"):
+        assert package not in dependencies
+
+
+def test_the_automation_pattern_catches_what_it_should():
+    for sample in ["from playwright.sync_api import sync_playwright", "rotating proxies", "antidetect browser",
+                   "account farm", "selenium.webdriver"]:  # fmt: skip
+        assert AUTOMATION.search(sample), sample

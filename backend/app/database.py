@@ -12,6 +12,7 @@ from sqlalchemy.schema import CreateTable
 
 from .campaigns import db_models as campaign_models  # noqa: F401
 from .db_models import Base, DatabaseState
+from .factory import db_models as factory_models  # noqa: F401
 from .social import db_models as social_models  # noqa: F401
 
 

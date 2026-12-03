@@ -123,6 +123,49 @@ class Settings:
     campaign_model: str = field(
         default_factory=lambda: os.environ.get("CAMPAIGN_MODEL", "claude-opus-5-5").strip()
     )
+    # Clip Factory: a cheap model finds many candidates, a strong one rescores the best.
+    mining_model: str = field(
+        default_factory=lambda: os.environ.get("MINING_MODEL", "claude-haiku-5-5").strip()
+    )
+    mining_escalation_model: str = field(
+        default_factory=lambda: os.environ.get("MINING_ESCALATION_MODEL", "claude-opus-5-5").strip()
+    )
+    mining_candidates: int = field(
+        default_factory=lambda: min(30, max(15, int(os.environ.get("FACTORY_CANDIDATES", "20"))))
+    )
+    mining_escalate_top: int = field(
+        default_factory=lambda: int(os.environ.get("FACTORY_ESCALATE_TOP", "5"))
+    )
+    # Local watched folders must be inside this directory (never inside MEDIA_DIR).
+    watch_folder_root: str = field(
+        default_factory=lambda: os.environ.get("WATCH_FOLDER_ROOT", "~/ClipFactory").strip()
+    )
+    # Moments per source approved for rendering automatically (more can be approved later).
+    factory_render_top: int = field(
+        default_factory=lambda: int(os.environ.get("FACTORY_RENDER_TOP", "6"))
+    )
+    factory_variants: int = field(
+        default_factory=lambda: max(1, int(os.environ.get("FACTORY_VARIANTS", "3")))
+    )
+    render_concurrency: int = field(
+        default_factory=lambda: max(1, int(os.environ.get("RENDER_CONCURRENCY", "2")))
+    )
+    # local | hf (Hugging Face Jobs, pay-as-you-go; needs HF_TOKEN and huggingface_hub)
+    render_backend: str = field(
+        default_factory=lambda: os.environ.get("RENDER_BACKEND", "local").strip().lower()
+    )
+    hf_job_flavor: str = field(
+        default_factory=lambda: os.environ.get("HF_JOB_FLAVOR", "cpu-upgrade").strip()
+    )
+    hf_job_image: str = field(
+        default_factory=lambda: os.environ.get(
+            "HF_JOB_IMAGE", "jrottenberg/ffmpeg:6.1-ubuntu"
+        ).strip()
+    )
+    # Hugging Face's listed hourly price for the flavor, for cost tracking.
+    hf_job_price_per_hour: float = field(
+        default_factory=lambda: float(os.environ.get("HF_JOB_PRICE_PER_HOUR", "0.03"))
+    )
     # Story Mode voiceover: kokoro (local, free) | elevenlabs (hosted) | demo (tones).
     story_tts_provider: str = field(
         default_factory=lambda: os.environ.get("STORY_TTS_PROVIDER", "kokoro").strip().lower()
