@@ -406,10 +406,20 @@ def test_renders_follow_the_brief_and_burn_in_the_disclosure(
     assert "Style: Disclosure," in ass and "Disclosure,,0,0,0,,#ad" in ass
     assert record(database, RenderRecord, response.json()["id"])["disclosure"]["end"] == 3.0
 
+    mapped = client.post(
+        f"/v1/campaigns/{campaign['id']}/accounts",
+        headers=headers,
+        json={"platform": "tiktok", "handle": "@clipsbyme"},
+    ).json()["accounts"][0]
     post = client.post(
         f"/v1/campaigns/{campaign['id']}/check",
         headers=headers,
-        json={"renderId": response.json()["id"], "platform": "tiktok", "caption": GOOD_CAPTION},
+        json={
+            "renderId": response.json()["id"],
+            "platform": "tiktok",
+            "caption": GOOD_CAPTION,
+            "campaignAccountId": mapped["id"],
+        },
     ).json()
     assert post["stage"] == "post" and post["ok"] is True
     failing = client.post(

@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, event, inspect, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.schema import CreateTable
 
 from .campaigns import db_models as campaign_models  # noqa: F401
 from .db_models import Base, DatabaseState
@@ -90,6 +91,7 @@ class Database:
                 ("progress", "FLOAT"),
             ],
         }
+        self.allow_several_social_accounts()
         for table, columns in additions.items():
             existing = {column["name"] for column in inspect(self.engine).get_columns(table)}
             with self.engine.begin() as connection:
@@ -112,6 +114,62 @@ class Database:
             with self.sessions() as session:
                 if session.get(DatabaseState, 1) is None:
                     raise
+
+    def allow_several_social_accounts(self):
+        """Replace the old one-account-per-platform rule with one row per platform identity.
+
+        SQLite can't drop a constraint, so the table is rebuilt with the documented
+        create-copy-drop-rename procedure, foreign keys off, in one transaction.
+        """
+        from .social.db_models import SocialAccount
+
+        inspector = inspect(self.engine)
+        names = {c["name"] for c in inspector.get_unique_constraints("social_accounts")}
+        columns = {c["name"] for c in inspector.get_columns("social_accounts")}
+        if "uq_social_user_platform" not in names and "label" in columns:
+            return
+        if self.engine.dialect.name != "sqlite":
+            with self.engine.begin() as connection:
+                if "uq_social_user_platform" in names:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE social_accounts DROP CONSTRAINT uq_social_user_platform"
+                    )
+                    connection.exec_driver_sql(
+                        "ALTER TABLE social_accounts ADD CONSTRAINT "
+                        "uq_social_user_platform_identity UNIQUE (user_id, platform, platform_user_id)"
+                    )
+                if "label" not in columns:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE social_accounts ADD COLUMN label VARCHAR(80)"
+                    )
+            return
+        table = SocialAccount.__table__
+        copied = ", ".join(c.name for c in table.columns if c.name in columns)
+        with self.engine.connect() as connection:
+            # PRAGMA foreign_keys is ignored inside a transaction, so set it on the raw
+            # (autocommit) DBAPI connection before SQLAlchemy begins one.
+            raw = connection.connection.driver_connection
+            raw.execute("PRAGMA foreign_keys=OFF")
+            try:
+                with connection.begin():
+                    connection.exec_driver_sql("DROP TABLE IF EXISTS social_accounts_new")
+                    ddl = str(CreateTable(table).compile(dialect=self.engine.dialect))
+                    connection.exec_driver_sql(
+                        ddl.replace(
+                            "CREATE TABLE social_accounts ", "CREATE TABLE social_accounts_new ", 1
+                        )
+                    )
+                    connection.exec_driver_sql(
+                        f"INSERT INTO social_accounts_new ({copied}) SELECT {copied} FROM social_accounts"
+                    )
+                    connection.exec_driver_sql("DROP TABLE social_accounts")
+                    connection.exec_driver_sql(
+                        "ALTER TABLE social_accounts_new RENAME TO social_accounts"
+                    )
+                    for index in table.indexes:
+                        index.create(connection, checkfirst=True)
+            finally:
+                raw.execute("PRAGMA foreign_keys=ON")
 
     @contextmanager
     def transaction(self) -> Iterator[Session]:

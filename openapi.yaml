@@ -959,6 +959,7 @@ paths:
       tags:
       - Social publishing
       summary: Disconnect
+      description: Disconnect one account (`accountId`), or every account on the platform.
       operationId: disconnectSocialAccount
       security:
       - bearerAuth: []
@@ -974,6 +975,13 @@ paths:
           - instagram
           type: string
           title: Platform
+      - name: accountId
+        in: query
+        required: false
+        schema:
+          title: Accountid
+          type: string
+          nullable: true
       responses:
         '200':
           description: Successful Response
@@ -1151,6 +1159,16 @@ paths:
       - Social publishing
       summary: Tiktok Creator
       operationId: getTikTokCreatorInfo
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: accountId
+        in: query
+        required: false
+        schema:
+          title: Accountid
+          type: string
+          nullable: true
       responses:
         '200':
           description: Successful Response
@@ -1170,8 +1188,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      security:
-      - bearerAuth: []
   /v1/renders/{id}/publish:
     post:
       tags:
@@ -3297,6 +3313,259 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/social-accounts/{platform}/{accountId}:
+    patch:
+      tags:
+      - Social publishing
+      summary: Label Account
+      description: Name an account (useful with several accounts on one platform).
+      operationId: labelSocialAccount
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: platform
+        in: path
+        required: true
+        schema:
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          type: string
+          title: Platform
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Accountid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SocialAccountLabel'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SocialAccountView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/campaigns/{id}/accounts:
+    post:
+      tags:
+      - Campaigns
+      summary: Add Account
+      description: 'Map an account to the campaign: a connected account, or a handle you post from.'
+      operationId: addCampaignAccount
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignAccountRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/campaigns/{id}/accounts/{accountId}:
+    delete:
+      tags:
+      - Campaigns
+      summary: Remove Account
+      operationId: removeCampaignAccount
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Accountid
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/campaigns/{id}/manual-export:
+    post:
+      tags:
+      - Campaigns
+      summary: Export Clip
+      description: The MP4 and a caption with every element the brief requires, for posting by hand.
+      operationId: exportCampaignClip
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignExportRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignExport'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/campaigns/{id}/posts:
+    get:
+      tags:
+      - Campaigns
+      summary: List Posts
+      operationId: listCampaignPosts
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CampaignPostView'
+                title: Response Listcampaignposts
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags:
+      - Campaigns
+      summary: Record Post
+      description: 'Log a manual post by its live URL. It passes the same brief, duplicate and repost
+
+        checks as API posting, and is refused if any rule fails.'
+      operationId: recordCampaignPost
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignPostRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignPostView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -4351,6 +4620,10 @@ components:
           - connected
           - reconnect_required
           title: Status
+        label:
+          title: Label
+          type: string
+          nullable: true
       type: object
       required:
       - id
@@ -7006,6 +7279,11 @@ components:
           nullable: true
         instagram:
           $ref: '#/components/schemas/AutopostInstagram'
+        accounts:
+          additionalProperties:
+            type: string
+          type: object
+          title: Accounts
       additionalProperties: false
       type: object
       required:
@@ -7311,6 +7589,16 @@ components:
           type: boolean
           title: Burndisclosure
           default: false
+        campaignAccountId:
+          title: Campaignaccountid
+          type: string
+          maxLength: 40
+          nullable: true
+        socialAccountId:
+          title: Socialaccountid
+          type: string
+          maxLength: 40
+          nullable: true
       additionalProperties: false
       type: object
       title: CampaignCheckRequest
@@ -7521,6 +7809,11 @@ components:
             type: string
           type: array
           title: Sources
+        accounts:
+          items:
+            $ref: '#/components/schemas/CampaignAccountView'
+          type: array
+          title: Accounts
         created_at:
           type: integer
           title: Created At
@@ -7536,6 +7829,197 @@ components:
       - created_at
       - updated_at
       title: CampaignView
+    CampaignAccountRequest:
+      properties:
+        platform:
+          type: string
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          title: Platform
+        socialAccountId:
+          title: Socialaccountid
+          type: string
+          maxLength: 40
+          nullable: true
+        handle:
+          title: Handle
+          type: string
+          maxLength: 200
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - platform
+      title: CampaignAccountRequest
+      description: Map a connected account (API posting) or a handle you post from by hand.
+    CampaignAccountView:
+      properties:
+        id:
+          type: string
+          title: Id
+        platform:
+          type: string
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          title: Platform
+        handle:
+          type: string
+          title: Handle
+        social_account_id:
+          title: Social Account Id
+          type: string
+          nullable: true
+        api:
+          type: boolean
+          title: Api
+      type: object
+      required:
+      - id
+      - platform
+      - handle
+      - social_account_id
+      - api
+      title: CampaignAccountView
+    CampaignExport:
+      properties:
+        filename:
+          type: string
+          title: Filename
+        downloadUrl:
+          type: string
+          title: Downloadurl
+        caption:
+          type: string
+          title: Caption
+        check:
+          $ref: '#/components/schemas/CampaignCheckResult'
+      type: object
+      required:
+      - filename
+      - downloadUrl
+      - caption
+      - check
+      title: CampaignExport
+      description: 'Everything needed to post by hand: the MP4 and a caption with the brief''s elements.'
+    CampaignExportRequest:
+      properties:
+        renderId:
+          type: string
+          maxLength: 40
+          minLength: 1
+          title: Renderid
+        campaignAccountId:
+          type: string
+          maxLength: 40
+          minLength: 1
+          title: Campaignaccountid
+      additionalProperties: false
+      type: object
+      required:
+      - renderId
+      - campaignAccountId
+      title: CampaignExportRequest
+    CampaignPostRequest:
+      properties:
+        renderId:
+          type: string
+          maxLength: 40
+          minLength: 1
+          title: Renderid
+        campaignAccountId:
+          type: string
+          maxLength: 40
+          minLength: 1
+          title: Campaignaccountid
+        caption:
+          type: string
+          maxLength: 5000
+          minLength: 1
+          title: Caption
+        liveUrl:
+          type: string
+          maxLength: 2000
+          minLength: 10
+          title: Liveurl
+      additionalProperties: false
+      type: object
+      required:
+      - renderId
+      - campaignAccountId
+      - caption
+      - liveUrl
+      title: CampaignPostRequest
+    CampaignPostView:
+      properties:
+        id:
+          type: string
+          title: Id
+        campaign_id:
+          type: string
+          title: Campaign Id
+        campaign_account_id:
+          title: Campaign Account Id
+          type: string
+          nullable: true
+        handle:
+          title: Handle
+          type: string
+          nullable: true
+        platform:
+          type: string
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          title: Platform
+        render_id:
+          type: string
+          title: Render Id
+        method:
+          type: string
+          enum:
+          - api
+          - manual
+          title: Method
+        status:
+          type: string
+          title: Status
+        live_url:
+          title: Live Url
+          type: string
+          nullable: true
+        created_at:
+          type: integer
+          title: Created At
+      type: object
+      required:
+      - id
+      - campaign_id
+      - campaign_account_id
+      - handle
+      - platform
+      - render_id
+      - method
+      - status
+      - live_url
+      - created_at
+      title: CampaignPostView
+    SocialAccountLabel:
+      properties:
+        label:
+          title: Label
+          type: string
+          maxLength: 80
+          nullable: true
+      type: object
+      title: SocialAccountLabel
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

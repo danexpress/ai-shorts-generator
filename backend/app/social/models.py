@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 
 SocialPlatform = Literal["youtube", "tiktok", "x", "instagram"]
 
@@ -14,6 +14,7 @@ class SocialAccountView(BaseModel):
     username: str | None
     avatar_url: str | None
     status: Literal["connected", "reconnect_required"]
+    label: str | None = None
 
 
 class SocialCapability(BaseModel):
@@ -35,6 +36,10 @@ class SocialConnectView(BaseModel):
 
 class SocialDisconnected(BaseModel):
     ok: bool = True
+
+
+class SocialAccountLabel(BaseModel):
+    label: str | None = Field(default=None, max_length=80)
 
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
@@ -318,6 +323,8 @@ class AutopostSettingsBody(SocialInput):
     youtube: AutopostYouTube = Field(default_factory=AutopostYouTube)
     tiktok: AutopostTikTok | None = None
     instagram: AutopostInstagram = Field(default_factory=AutopostInstagram)
+    # Which connected account posts for each platform (default: the oldest one).
+    accounts: dict[SocialPlatform, str] = Field(default_factory=dict)
 
     @field_validator("timezone")
     @classmethod

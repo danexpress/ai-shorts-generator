@@ -12,17 +12,221 @@ from ..llm import LLMUnavailable
 from ..llm_openai import build_llm
 from ..social.accounts import rate_limit
 from ..store import oid
-from . import compliance
-from .db_models import CampaignRecord, CampaignSourceRecord
+from . import compliance, gate
+from .db_models import (
+    CampaignAccountRecord,
+    CampaignPostRecord,
+    CampaignRecord,
+    CampaignSourceRecord,
+)
 from .extract import ExtractionFailed, extract
 from .models import CampaignBody
 
 logger = logging.getLogger(__name__)
 EXTRACT_PER_MINUTE = 6
-RENDER_SIZES = {1080: (1080, 1920), 720: (720, 1280)}
 
 
-class CampaignService:
+class CampaignPosting:
+    """Campaign accounts, the manual-post path and the posts list (mixed into the service)."""
+
+    def add_account(self, user_id, campaign_id, body):
+        from ..social.db_models import SocialAccount
+
+        with self.database.transaction() as db:
+            campaign = self.owned(db, user_id, campaign_id)
+            social_account_id, handle = None, (body.handle or "").strip()
+            if body.socialAccountId:
+                account = db.get(SocialAccount, body.socialAccountId)
+                if not account or account.user_id != user_id or account.platform != body.platform:
+                    raise ApiError("NOT_FOUND", "Connected account not found.", 404)
+                social_account_id = account.id
+                handle = account.label or account.username or account.account_name
+            exists = db.scalar(
+                select(CampaignAccountRecord.id).where(
+                    CampaignAccountRecord.campaign_id == campaign.id,
+                    CampaignAccountRecord.platform == body.platform,
+                    CampaignAccountRecord.handle == handle,
+                )
+            )
+            if exists:
+                raise ApiError("ALREADY_ADDED", "This account already posts for the campaign.", 409)
+            db.add(
+                CampaignAccountRecord(
+                    id=oid("cacct"),
+                    campaign_id=campaign.id,
+                    user_id=user_id,
+                    platform=body.platform,
+                    social_account_id=social_account_id,
+                    handle=handle[:200],
+                    created_at=self.now(),
+                )
+            )
+            campaign.updated_at = self.now()
+            db.flush()
+            return self.view(db, campaign)
+
+    def remove_account(self, user_id, campaign_id, account_id):
+        with self.database.transaction() as db:
+            campaign = self.owned(db, user_id, campaign_id)
+            account = db.get(CampaignAccountRecord, account_id)
+            if not account or account.campaign_id != campaign.id:
+                raise ApiError("NOT_FOUND", "Campaign account not found.", 404)
+            db.delete(account)
+            campaign.updated_at = self.now()
+            db.flush()
+            return self.view(db, campaign)
+
+    def campaign_account(self, db, campaign, account_id):
+        account = db.get(CampaignAccountRecord, account_id)
+        if not account or account.campaign_id != campaign.id:
+            raise ApiError("NOT_FOUND", "Campaign account not found.", 404)
+        return account
+
+    def export(self, user_id, campaign_id, body):
+        """The MP4 link and a ready caption for posting by hand, with its check."""
+        from ..routers.media import media_signature
+        from ..social.db_models import SocialCopy
+
+        with self.database.transaction() as db:
+            campaign = self.owned(db, user_id, campaign_id)
+            account = self.campaign_account(db, campaign, body.campaignAccountId)
+            render = db.get(RenderRecord, body.renderId)
+            if not render or render.userId != user_id:
+                raise ApiError("NOT_FOUND", "Rendered Short not found.", 404)
+            if render.expiresAt <= self.now():
+                raise ApiError("ASSET_EXPIRED", "This render has expired. Render it again.", 410)
+            saved = db.get(SocialCopy, (render.id, account.platform))
+            caption = compose_caption(
+                gate.campaign_view(db, campaign), account.platform, saved.content if saved else None
+            )
+            rules = gate.post_rules(db, campaign, render, account.platform, caption, account)
+            expires = self.now() // 1000 + 30 * 60
+            signature = media_signature(render.id, expires, self.settings.media_signing_key)
+            return {
+                "filename": render.fileName,
+                "downloadUrl": f"/v1/rendered/{render.id}?expires={expires}&signature={signature}&download=true",
+                "caption": caption,
+                "check": {
+                    "ok": all(r["status"] != "fail" for r in rules),
+                    "campaignId": campaign.id,
+                    "stage": "post",
+                    "rules": rules,
+                },
+            }
+
+    def record_manual_post(self, user_id, campaign_id, body):
+        """Log a clip the creator posted by hand, after the same gate API posts pass."""
+        with self.database.transaction() as db:
+            campaign = self.owned(db, user_id, campaign_id)
+            account = self.campaign_account(db, campaign, body.campaignAccountId)
+            if not gate.valid_live_url(account.platform, body.liveUrl):
+                raise ApiError(
+                    "INVALID_LIVE_URL",
+                    f"Paste the post's public {compliance.PLATFORM_NAMES[account.platform]} link.",
+                    422,
+                )
+            url = body.liveUrl.strip()
+            if db.scalar(
+                select(CampaignPostRecord.id).where(
+                    CampaignPostRecord.user_id == user_id, CampaignPostRecord.live_url == url
+                )
+            ):
+                raise ApiError("ALREADY_LOGGED", "This post is already logged.", 409)
+            render = db.get(RenderRecord, body.renderId)
+            footage_of = gate.campaign_for_render(db, render) if render else None
+            if render and (footage_of is None or footage_of.id != campaign.id):
+                raise ApiError(
+                    "COMPLIANCE_FAILED", "This render isn't cut from this campaign's footage.", 422
+                )
+            gate.require_post(
+                db,
+                user_id,
+                body.renderId,
+                account.platform,
+                body.caption,
+                campaign_account_id=account.id,
+            )
+            post = gate.record_post(
+                db,
+                user_id,
+                campaign,
+                account,
+                body.renderId,
+                account.platform,
+                "manual",
+                self.now(),
+                live_url=url,
+                caption=body.caption,
+            )
+            db.flush()
+            return post_view(db, post)
+
+    def posts(self, user_id, campaign_id):
+        with self.database.transaction() as db:
+            campaign = self.owned(db, user_id, campaign_id)
+            return [
+                post_view(db, p)
+                for p in db.scalars(
+                    select(CampaignPostRecord)
+                    .where(CampaignPostRecord.campaign_id == campaign.id)
+                    .order_by(CampaignPostRecord.created_at.desc())
+                )
+            ]
+
+
+def post_view(db, post) -> dict:
+    from ..social.db_models import PublishJob
+
+    account = (
+        db.get(CampaignAccountRecord, post.campaign_account_id)
+        if post.campaign_account_id
+        else None
+    )
+    if post.method == "api":
+        job = db.get(PublishJob, post.publish_job_id) if post.publish_job_id else None
+        status = job.status if job else "canceled"
+        live = post.live_url or (job.platform_post_url if job else None)
+    else:
+        status, live = "posted", post.live_url
+    return {
+        "id": post.id,
+        "campaign_id": post.campaign_id,
+        "campaign_account_id": post.campaign_account_id,
+        "handle": account.handle if account else None,
+        "platform": post.platform,
+        "render_id": post.render_id,
+        "method": post.method,
+        "status": status,
+        "live_url": live,
+        "created_at": post.created_at,
+    }
+
+
+def compose_caption(campaign: dict, platform: str, copy: dict | None) -> str:
+    """The saved platform copy plus every required element it lacks (disclosure first)."""
+    caption = gate.caption_for(platform, copy).strip() if copy else ""
+    additions = []
+    for field, kind in (
+        ("required_text", "text"),
+        ("required_mentions", "mention"),
+        ("required_links", "link"),
+        ("required_hashtags", "hashtag"),
+    ):
+        for needle in campaign.get(field) or []:
+            if not compliance.caption_has(caption + " " + " ".join(additions), needle, kind):
+                additions.append(needle)
+    if additions:
+        caption = (caption + "\n" + " ".join(additions)).strip()
+    text = campaign.get("disclosure_text") or ""
+    if (
+        campaign.get("disclosure_placement") in ("caption", "both")
+        and text.lower() not in caption.lower()
+    ):
+        caption = (text + " " + caption).strip()
+    return caption
+
+
+class CampaignService(CampaignPosting):
     def __init__(self, database, settings, clock=time.time, model_factory=None):
         self.database, self.settings, self.clock = database, settings, clock
         self.model_factory = model_factory or (
@@ -42,21 +246,7 @@ class CampaignService:
     # ---------- records ----------
 
     def view(self, db, record: CampaignRecord) -> dict:
-        fields = CampaignBody.model_fields
-        sources = list(
-            db.scalars(
-                select(CampaignSourceRecord.project_id)
-                .where(CampaignSourceRecord.campaign_id == record.id)
-                .order_by(CampaignSourceRecord.added_at)
-            )
-        )
-        return {
-            **{name: getattr(record, name) for name in fields},
-            "id": record.id,
-            "sources": sources,
-            "created_at": record.created_at,
-            "updated_at": record.updated_at,
-        }
+        return gate.campaign_view(db, record)
 
     def owned(self, db, user_id: str, campaign_id: str) -> CampaignRecord:
         record = db.get(CampaignRecord, campaign_id)
@@ -203,15 +393,16 @@ class CampaignService:
                 render = db.get(RenderRecord, body.renderId)
                 if not render or render.userId != user_id:
                     raise ApiError("NOT_FOUND", "Rendered Short not found.", 404)
-                width, height = RENDER_SIZES.get(render.resolution, (None, None))
-                clip = compliance.Clip(
-                    project_id=render.projectId,
-                    duration=render.durationSec,
-                    width=width,
-                    height=height,
-                    disclosure=render.disclosure,
+                account = gate.resolve_account(
+                    db, campaign, body.platform, body.socialAccountId, body.campaignAccountId
                 )
-                stage = "post"
+                rules = gate.post_rules(db, campaign, render, body.platform, body.caption, account)
+                return {
+                    "ok": all(r["status"] != "fail" for r in rules),
+                    "campaignId": campaign.id,
+                    "stage": "post",
+                    "rules": rules,
+                }
             else:
                 project = db.get(ProjectRecord, body.projectId)
                 if not project or project.userId != user_id or project.status == "deleted":

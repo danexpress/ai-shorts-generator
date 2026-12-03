@@ -106,9 +106,18 @@ class CampaignBody(SocialInput):
         return self
 
 
+class CampaignAccountView(BaseModel):
+    id: str
+    platform: SocialPlatform
+    handle: str
+    social_account_id: str | None
+    api: bool  # a connected account the app can post with; otherwise posted by hand
+
+
 class CampaignView(CampaignBody):
     id: str
     sources: list[str]  # project ids supplied as this campaign's footage
+    accounts: list[CampaignAccountView] = Field(default_factory=list)
     created_at: int
     updated_at: int
 
@@ -139,6 +148,9 @@ class CampaignCheckRequest(SocialInput):
     platform: SocialPlatform | None = None
     caption: str | None = Field(default=None, max_length=5000)
     burnDisclosure: bool = False
+    # Before posting: the campaign account (or connected account) that would post it.
+    campaignAccountId: str | None = Field(default=None, max_length=40)
+    socialAccountId: str | None = Field(default=None, max_length=40)
 
     @model_validator(mode="after")
     def target(self):
@@ -158,3 +170,51 @@ class CampaignCheckResult(BaseModel):
     campaignId: str
     stage: Literal["render", "post"]
     rules: list[CampaignRuleResult]
+
+
+class CampaignAccountRequest(SocialInput):
+    """Map a connected account (API posting) or a handle you post from by hand."""
+
+    platform: SocialPlatform
+    socialAccountId: str | None = Field(default=None, max_length=40)
+    handle: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def one(self):
+        if bool(self.socialAccountId) == bool(self.handle and self.handle.strip()):
+            raise ValueError("Give either a connected account or a handle")
+        return self
+
+
+class CampaignExportRequest(SocialInput):
+    renderId: str = Field(min_length=1, max_length=40)
+    campaignAccountId: str = Field(min_length=1, max_length=40)
+
+
+class CampaignExport(BaseModel):
+    """Everything needed to post by hand: the MP4 and a caption with the brief's elements."""
+
+    filename: str
+    downloadUrl: str
+    caption: str
+    check: CampaignCheckResult
+
+
+class CampaignPostRequest(SocialInput):
+    renderId: str = Field(min_length=1, max_length=40)
+    campaignAccountId: str = Field(min_length=1, max_length=40)
+    caption: str = Field(min_length=1, max_length=5000)
+    liveUrl: str = Field(min_length=10, max_length=2000)
+
+
+class CampaignPostView(BaseModel):
+    id: str
+    campaign_id: str
+    campaign_account_id: str | None
+    handle: str | None
+    platform: SocialPlatform
+    render_id: str
+    method: Literal["api", "manual"]
+    status: str  # manual: posted; api: the publish job's status
+    live_url: str | None
+    created_at: int

@@ -3,11 +3,16 @@
 from fastapi import APIRouter, Request
 
 from ..campaigns.models import (
+    CampaignAccountRequest,
     CampaignBody,
     CampaignBriefDraft,
     CampaignBriefRequest,
     CampaignCheckRequest,
     CampaignCheckResult,
+    CampaignExport,
+    CampaignExportRequest,
+    CampaignPostRequest,
+    CampaignPostView,
     CampaignSourceRequest,
     CampaignView,
 )
@@ -77,3 +82,46 @@ def check_clip(id: str, body: CampaignCheckRequest, request: Request, user: Soci
     """Check a suggested clip (before render) or a render with its platform and caption
     (before posting) against the campaign's brief, rule by rule."""
     return request.app.state.campaigns.check(user, id, body)
+
+
+@router.post(
+    "/campaigns/{id}/accounts", response_model=CampaignView, operation_id="addCampaignAccount"
+)
+def add_account(id: str, body: CampaignAccountRequest, request: Request, user: SocialUser):
+    """Map an account to the campaign: a connected account, or a handle you post from."""
+    return request.app.state.campaigns.add_account(user, id, body)
+
+
+@router.delete(
+    "/campaigns/{id}/accounts/{accountId}",
+    response_model=CampaignView,
+    operation_id="removeCampaignAccount",
+)
+def remove_account(id: str, accountId: str, request: Request, user: SocialUser):
+    return request.app.state.campaigns.remove_account(user, id, accountId)
+
+
+@router.post(
+    "/campaigns/{id}/manual-export",
+    response_model=CampaignExport,
+    operation_id="exportCampaignClip",
+)
+def export_clip(id: str, body: CampaignExportRequest, request: Request, user: SocialUser):
+    """The MP4 and a caption with every element the brief requires, for posting by hand."""
+    return request.app.state.campaigns.export(user, id, body)
+
+
+@router.get(
+    "/campaigns/{id}/posts", response_model=list[CampaignPostView], operation_id="listCampaignPosts"
+)
+def list_posts(id: str, request: Request, user: SocialUser):
+    return request.app.state.campaigns.posts(user, id)
+
+
+@router.post(
+    "/campaigns/{id}/posts", response_model=CampaignPostView, operation_id="recordCampaignPost"
+)
+def record_post(id: str, body: CampaignPostRequest, request: Request, user: SocialUser):
+    """Log a manual post by its live URL. It passes the same brief, duplicate and repost
+    checks as API posting, and is refused if any rule fails."""
+    return request.app.state.campaigns.record_manual_post(user, id, body)

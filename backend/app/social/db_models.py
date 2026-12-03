@@ -17,12 +17,19 @@ from ..db_models import Base
 
 class SocialAccount(Base):
     __tablename__ = "social_accounts"
-    __table_args__ = (UniqueConstraint("user_id", "platform", name="uq_social_user_platform"),)
+    # Several accounts per platform are allowed (e.g. two TikTok accounts); one platform
+    # identity is connected once per user.
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "platform", "platform_user_id", name="uq_social_user_platform_identity"
+        ),
+    )
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     platform: Mapped[str] = mapped_column(String(16))
     platform_user_id: Mapped[str] = mapped_column(String(128))
     account_name: Mapped[str] = mapped_column(String(255))
+    label: Mapped[str | None] = mapped_column(String(80))  # the creator's own name for it
     username: Mapped[str | None] = mapped_column(String(255))
     avatar_url: Mapped[str | None] = mapped_column(Text)
     access_token_encrypted: Mapped[str] = mapped_column(Text)

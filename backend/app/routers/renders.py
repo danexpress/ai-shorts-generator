@@ -7,6 +7,8 @@ from fastapi import APIRouter, Request
 from sqlalchemy import select
 
 from ..auth import StoreDep, UserDep
+from ..campaigns.db_models import ClipFingerprintRecord
+from ..campaigns.fingerprint import frame_hashes
 from ..campaigns.service import require_render_compliance
 from ..captions.formats import with_disclosure
 from ..captions.presets import FONTS_DIR, PRESETS
@@ -14,7 +16,7 @@ from ..captions.service import render_captions, track_view
 from ..db_models import RenderRecord, UploadRecord
 from ..errors import ApiError
 from ..models import RenderedClip, RenderRequest
-from ..renderer import RendererUnavailable, RenderFailed, render_short
+from ..renderer import RendererUnavailable, RenderFailed, ffmpeg_path, render_short
 from ..social.copy import render_context
 from .media import media_signature
 
@@ -110,6 +112,19 @@ def render_project_clip(
         disclosure=disclosure,
     )
     store.db.add(record)
+    # Fingerprint every render (source range + per-second perceptual hashes), so a clip
+    # can't be posted to two campaigns or reposted beyond a brief's limit.
+    store.db.add(
+        ClipFingerprintRecord(
+            render_id=render_id,
+            user_id=user.id,
+            project_id=id,
+            source_start=clip["start"],
+            source_end=clip["end"],
+            hashes=frame_hashes(destination, ffmpeg_path(store.settings.ffmpeg_binary)),
+            created_at=now,
+        )
+    )
     store.db.flush()
     try:
         render_context(store.db, record)

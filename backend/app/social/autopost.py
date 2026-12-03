@@ -194,6 +194,7 @@ class AutopostService:
                 "youtube": body.youtube.model_dump(),
                 "tiktok": body.tiktok.model_dump() if body.tiktok else None,
                 "instagram": body.instagram.model_dump(),
+                "accounts": dict(body.accounts),
             }
             record.updated_at = self.now()
             event(db, user_id, "autopost_settings_saved", self.now())
@@ -439,10 +440,12 @@ class AutopostService:
             }
             targets = []
             for platform in platforms:
-                account = db.scalar(
-                    select(SocialAccount).where(
-                        SocialAccount.user_id == user_id, SocialAccount.platform == platform
-                    )
+                chosen = (options.get("accounts") or {}).get(platform)
+                query = select(SocialAccount).where(
+                    SocialAccount.user_id == user_id, SocialAccount.platform == platform
+                )
+                account = (chosen and db.scalar(query.where(SocialAccount.id == chosen))) or (
+                    db.scalar(query.order_by(SocialAccount.created_at))
                 )
                 if platform not in copy:
                     raise ApiError(

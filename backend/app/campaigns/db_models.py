@@ -1,6 +1,16 @@
 """Campaign tables (additive)."""
 
-from sqlalchemy import JSON, BigInteger, Boolean, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db_models import Base
@@ -53,3 +63,61 @@ class CampaignSourceRecord(Base):
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     added_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class CampaignAccountRecord(Base):
+    """An account that posts for a campaign: a connected account (API posting) or just
+    a handle the creator posts from by hand (manual posting)."""
+
+    __tablename__ = "campaign_accounts"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "platform", "handle", name="uq_campaign_account"),
+    )
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    campaign_id: Mapped[str] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    platform: Mapped[str] = mapped_column(String(16))
+    social_account_id: Mapped[str | None] = mapped_column(
+        ForeignKey("social_accounts.id", ondelete="SET NULL"), index=True
+    )
+    handle: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class ClipFingerprintRecord(Base):
+    """What a render shows: its source range and one perceptual hash per second.
+
+    Kept after the render file expires, so a clip can't be reposted from a re-render."""
+
+    __tablename__ = "clip_fingerprints"
+    render_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    project_id: Mapped[str] = mapped_column(String(40), index=True)
+    source_start: Mapped[float] = mapped_column(Float)
+    source_end: Mapped[float] = mapped_column(Float)
+    hashes: Mapped[list] = mapped_column(JSON)  # 64-bit dHash per second, as hex
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class CampaignPostRecord(Base):
+    """A clip posted for a campaign, through the API (a publish job) or by hand (a live
+    URL the creator pasted). Counts toward duplicate and repost rules."""
+
+    __tablename__ = "campaign_posts"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
+    )
+    campaign_account_id: Mapped[str | None] = mapped_column(
+        ForeignKey("campaign_accounts.id", ondelete="SET NULL"), index=True
+    )
+    platform: Mapped[str] = mapped_column(String(16))
+    render_id: Mapped[str] = mapped_column(String(40), index=True)
+    method: Mapped[str] = mapped_column(String(10))  # api | manual
+    publish_job_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    live_url: Mapped[str | None] = mapped_column(Text)
+    caption: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[int] = mapped_column(BigInteger, index=True)

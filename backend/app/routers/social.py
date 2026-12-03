@@ -18,7 +18,9 @@ from ..social.models import (
     AutopostEnqueue,
     AutopostSettingsBody,
     AutopostView,
+    SocialAccountLabel,
     SocialAccountsView,
+    SocialAccountView,
     SocialConnectView,
     SocialCopySave,
     SocialCopyView,
@@ -126,9 +128,28 @@ def callback(platform: SocialPlatform, request: Request):
     response_model=SocialDisconnected,
     operation_id="disconnectSocialAccount",
 )
-def disconnect(platform: SocialPlatform, request: Request, user: SocialUser):
-    request.app.state.social_accounts.disconnect(user, platform)
+def disconnect(
+    platform: SocialPlatform, request: Request, user: SocialUser, accountId: str | None = None
+):
+    """Disconnect one account (`accountId`), or every account on the platform."""
+    request.app.state.social_accounts.disconnect(user, platform, accountId)
     return {"ok": True}
+
+
+@router.patch(
+    "/social-accounts/{platform}/{accountId}",
+    response_model=SocialAccountView,
+    operation_id="labelSocialAccount",
+)
+def label_account(
+    platform: SocialPlatform,
+    accountId: str,
+    body: SocialAccountLabel,
+    request: Request,
+    user: SocialUser,
+):
+    """Name an account (useful with several accounts on one platform)."""
+    return request.app.state.social_accounts.rename(user, accountId, body.label)
 
 
 @router.get(
@@ -163,14 +184,15 @@ def regenerate_copy(id: str, body: SocialGenerateRequest, request: Request, user
     response_model=SocialCreatorInfo,
     operation_id="getTikTokCreatorInfo",
 )
-def tiktok_creator(request: Request, user: SocialUser):
+def tiktok_creator(request: Request, user: SocialUser, accountId: str | None = None):
     service = request.app.state.social_accounts
     with service.database.transaction() as db:
-        account = db.scalar(
-            select(SocialAccount).where(
-                SocialAccount.user_id == user, SocialAccount.platform == "tiktok"
-            )
+        query = select(SocialAccount).where(
+            SocialAccount.user_id == user, SocialAccount.platform == "tiktok"
         )
+        if accountId:
+            query = query.where(SocialAccount.id == accountId)
+        account = db.scalar(query.order_by(SocialAccount.created_at))
         if not account:
             raise ApiError("NOT_FOUND", "Connect TikTok first.", 404)
         account_id = account.id
