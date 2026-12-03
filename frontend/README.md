@@ -61,6 +61,10 @@ node frontend/browser-smoke.cjs
 
 While a voice, render or preview runs, the page polls the story every 1.5 s, stops when you leave the page, and shows the server's readable error if the job fails. The mock backend answers story calls with `STORY_UNAVAILABLE`, because Story Mode needs the real script writer, voices and FFmpeg.
 
+## Clipper Mode
+
+`campaign-ui.js` holds the Campaigns screens; the page controller owns their state and API calls. **Campaigns** (sidebar) lists campaigns. **New campaign** takes a pasted brief, *Draft rules from brief* fills the form and marks each field "from brief" or "not in brief", and nothing is saved until *Save campaign*. A campaign page shows its rules, its source footage (add or remove uploaded videos) and *Check renders before posting*: choose a platform, paste the caption, and every rule is listed with what to fix. In the clip editor, campaign footage shows the campaign, a *Burn in disclosure* toggle when the brief needs it on screen, and the pre-render check.
+
 ## Social publishing
 
 `social-ui.js` contains Social Accounts, the review/editor screen and shared publishing history. The page controller and HTTP client handle OAuth popup validation, cached/edited copy, explicit approval, real batch polling and failed-only retries. Settings → Social Accounts manages connections; rendered Shorts link to **Review & publish**. Native YouTube, TikTok, X and Instagram drafts are separate, and posts can be published now or scheduled. No platform is selected automatically. TikTok settings come from live creator info, with no initial privacy choice and separate required consent. AI generation asks the creator to confirm the saved transcript first.

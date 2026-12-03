@@ -118,6 +118,15 @@
     ['cancelPublishBatch', 'POST', '/v1/publish-batches/{id}/cancel'],
     ['getPublishingHistory', 'GET', '/v1/renders/{id}/publishing-history'],
     ['getAutopost', 'GET', '/v1/autopost'],
+    ['listCampaigns', 'GET', '/v1/campaigns'],
+    ['createCampaign', 'POST', '/v1/campaigns'],
+    ['extractCampaignBrief', 'POST', '/v1/campaign-briefs'],
+    ['getCampaign', 'GET', '/v1/campaigns/{id}'],
+    ['updateCampaign', 'PUT', '/v1/campaigns/{id}'],
+    ['deleteCampaign', 'DELETE', '/v1/campaigns/{id}'],
+    ['addCampaignSource', 'POST', '/v1/campaigns/{id}/sources'],
+    ['removeCampaignSource', 'DELETE', '/v1/campaigns/{id}/sources/{projectId}'],
+    ['checkCampaignClip', 'POST', '/v1/campaigns/{id}/check'],
     ['saveAutopostSettings', 'PUT', '/v1/autopost/settings'],
     ['queueAutopost', 'POST', '/v1/autopost/items'],
     ['removeAutopostItem', 'DELETE', '/v1/autopost/items/{id}'],
@@ -956,6 +965,9 @@
 
     for (const method of ['getSocialCopy','generateSocialCopy','regenerateSocialCopy','saveSocialCopy','getTikTokCreatorInfo','publishRender','getPublishBatch','retryPublishJob','reschedulePublishBatch','cancelPublishBatch','getPublishingHistory','getAutopost','saveAutopostSettings','queueAutopost','removeAutopostItem','retryAutopostItem']) api[method] = () => op(() => { requireUser(); throw new ApiError('SOCIAL_UNAVAILABLE', 'Social publishing needs a configured backend.', 503); });
 
+    // Clipper Mode needs the real backend; the mock lists no campaigns.
+    for (const method of API_METHODS.filter(m => /Campaign/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('CAMPAIGNS_UNAVAILABLE', 'Campaigns need the real backend.', 503); });
+    api.listCampaigns = () => op(() => { requireUser(); return []; });
     // Story Mode needs the real script writer, voices and FFmpeg: the mock only says so.
     for (const method of API_METHODS.filter(m => /Stor(y|ies)/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('STORY_UNAVAILABLE', null, 503); });
 

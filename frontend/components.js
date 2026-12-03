@@ -171,12 +171,15 @@
       ? "projects"
       : v.route === "story"
         ? "stories"
-        : v.route;
+        : v.route === "campaign" || v.route === "campaignEdit"
+          ? "campaigns"
+          : v.route;
     const items = [
       ["dashboard", "Dashboard", "grid"],
       ["new", "New Project", "plus"],
       ["projects", "Projects", "folder"],
       ["stories", "Stories", "spark"],
+      ["campaigns", "Campaigns", "link"],
       ["autopost", "Posting queue", "clock"],
       ["usage", "Usage", "usage"],
       ["settings", "Settings", "settings"],
@@ -1821,6 +1824,7 @@
               "Edit transcript",
             ),
           ),
+          h(root.ShortsCampaignUI.EditorCampaignPanel, { v }),
           h(
             "div",
             { className: "render-footer" },
@@ -2642,6 +2646,9 @@
       settings: Settings,
       socialAccounts: root.ShortsSocialUI.SocialAccounts,
       autopost: root.ShortsSocialUI.Autopost,
+      campaigns: root.ShortsCampaignUI.CampaignList,
+      campaign: root.ShortsCampaignUI.CampaignDetail,
+      campaignEdit: root.ShortsCampaignUI.CampaignEdit,
       stories: root.ShortsStoryUI.StoryList,
       story: root.ShortsStoryUI.StoryEditor,
     };

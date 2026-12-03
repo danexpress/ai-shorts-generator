@@ -13,6 +13,7 @@
 <script src="./social-ui.js"></script>
 <script src="./components.js"></script>
 <script src="./story-ui.js"></script>
+<script src="./campaign-ui.js"></script>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -36,6 +37,9 @@ const rel = (t) => { const h = (t - Date.now()) / 3600e3; return h < 48 ? Math.m
 const parseAvoid = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 // Social platforms in display order (matches the backend's PLATFORMS).
 const PLATFORMS = ['youtube', 'tiktok', 'x', 'instagram'];
+// Clipper Mode: campaigns, their brief draft and compliance checks.
+const CAMPAIGNS_EMPTY = () => ({ list: [], loaded: false, loading: false, error: null, busy: false, currentId: null, form: null, brief: '', extraction: null, renders: {}, checks: {}, inputs: {} });
+const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', cpm: null, max_payout_per_clip: null, min_views: null, allowed_platforms: [], required_text: [], required_hashtags: [], required_mentions: [], required_links: [], disclosure_text: '', disclosure_placement: 'none', disclosure_seconds: 3, banned_styles: '', min_seconds: null, max_seconds: null, pre_approval: false, repost_limit: 1, status: 'draft', notes: '', brief: null });
 // Auto-posting queue: the empty state, also used on sign-out.
 const AUTOPOST_EMPTY = () => ({ loading: false, error: null, busy: false, data: null, form: null, selected: {}, approved: false, creator: null });
 const idem = () => 'idem_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -75,6 +79,7 @@ class Component extends DCLogic {
     publishing: {loading:false, busy:false, error:null, copy:{}, selected:{}, settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}}, history:[], batch:null, creator:null, creatorError:null},
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
     autopost: AUTOPOST_EMPTY(),
+    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null,
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
     transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [], usageAi: null,
     np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
@@ -190,6 +195,7 @@ class Component extends DCLogic {
       publishing: {loading:false,busy:false,error:null,copy:{},selected:{},settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}},history:[],batch:null,creator:null,creatorError:null},
       social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
       autopost: AUTOPOST_EMPTY(),
+      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null,
       projects: [], projectId: null, project: null, status: null, uploading: false, uploadPct: 0,
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
       renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], usageAi: null, captionFiles: {},
@@ -258,6 +264,7 @@ class Component extends DCLogic {
     if (route === 'usage') this.loadUsage();
     if (route === 'socialAccounts') this.loadSocialAccounts();
     if (route === 'autopost') this.loadAutopost();
+    if (route === 'campaigns') this.loadCampaigns();
   }
   async loadSocialAccounts() {
     const epoch = this.sessionRequest;
@@ -417,6 +424,99 @@ class Component extends DCLogic {
     catch(e) { if(version===this.publishVersion&&!this.handleAuth(e)) this.setState(s=>({publishing:{...s.publishing,error:e.message}})); }
     finally { if(version===this.publishVersion) this.setState(s=>({publishing:{...s.publishing,busy:false}})); }
   }
+  // ---------- Clipper Mode: campaigns ----------
+  campaignState(patch) { this.setState(s => ({ campaigns: { ...s.campaigns, ...(typeof patch === 'function' ? patch(s.campaigns) : patch) } })); }
+  async loadCampaigns() {
+    const epoch = this.sessionRequest;
+    this.campaignState({ loading: true, error: null });
+    try {
+      const [list, projects] = await Promise.all([this.api.listCampaigns(), this.state.projects.length ? this.state.projects : this.api.listProjects()]);
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      this.setState(s => ({ projects: s.projects.length ? s.projects : projects, campaigns: { ...s.campaigns, list, loaded: true, loading: false } }));
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.campaignState({ loading: false, error: e.message }); }
+  }
+  campaignForProject(projectId) { return this.state.campaigns.list.find(c => c.sources.includes(projectId)) || null; }
+  newCampaign() { this.campaignState({ currentId: null, form: CAMPAIGN_FORM(), brief: '', extraction: null, error: null }); this.setState({ route: 'campaignEdit' }); }
+  editCampaign(campaign) { this.campaignState({ currentId: campaign.id, form: { ...CAMPAIGN_FORM(), ...campaign }, brief: campaign.brief || '', extraction: null, error: null }); this.setState({ route: 'campaignEdit' }); }
+  editCampaignForm(patch) { this.campaignState(c => ({ form: { ...c.form, ...patch } })); }
+  async campaignAction(call, after) {
+    if (this.state.campaigns.busy) return;
+    const epoch = this.sessionRequest;
+    this.campaignState({ busy: true, error: null });
+    try {
+      const result = await call();
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      if (after) await after(result);
+      return result;
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.campaignState({ error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.campaignState({ busy: false }); }
+  }
+  // The brief is read into a draft only. Saving is always a separate, explicit step.
+  extractBrief() {
+    const brief = this.state.campaigns.brief.trim();
+    if (brief.length < 20) return this.campaignState({ error: 'Paste the whole campaign brief first.' });
+    return this.campaignAction(() => this.api.extractCampaignBrief({ brief }), (result) => this.campaignState(c => ({
+      form: { ...CAMPAIGN_FORM(), ...result.draft, brief, ...(c.currentId ? { status: c.form.status } : {}) },
+      extraction: { found: result.found, missing: result.missing, notes: result.notes },
+    })));
+  }
+  saveCampaign() {
+    const { form, currentId, brief } = this.state.campaigns;
+    const body = { ...form, brief: brief.trim() || null };
+    ['url', 'disclosure_text', 'banned_styles', 'notes'].forEach(k => { if (!body[k]) body[k] = null; });
+    ['cpm', 'max_payout_per_clip', 'min_views', 'min_seconds', 'max_seconds'].forEach(k => { body[k] = body[k] === '' || body[k] == null ? null : Number(body[k]); });
+    delete body.id; delete body.sources; delete body.created_at; delete body.updated_at;
+    return this.campaignAction(() => currentId ? this.api.updateCampaign(currentId, body) : this.api.createCampaign(body), async (saved) => {
+      await this.loadCampaigns();
+      this.openCampaign(saved.id);
+      this.notify('Campaign saved.');
+    });
+  }
+  deleteCampaign(id) {
+    return this.campaignAction(() => this.api.deleteCampaign(id), async () => { await this.loadCampaigns(); this.go('campaigns'); });
+  }
+  async openCampaign(id) {
+    this.campaignState({ currentId: id, checks: {}, error: null });
+    this.setState({ route: 'campaign' });
+    const campaign = this.state.campaigns.list.find(c => c.id === id);
+    if (campaign) await this.loadCampaignRenders(campaign);
+  }
+  async loadCampaignRenders(campaign) {
+    const entries = await Promise.all(campaign.sources.map(async (projectId) => {
+      const items = await this.api.getProjectDownloads(projectId).catch(() => []);
+      return [projectId, items.filter(i => i.kind === 'mp4' && i.renderId).map(i => ({ ...i, url: this.mediaUrl(i.url) }))];
+    }));
+    if (this.state.campaigns.currentId === campaign.id) this.campaignState({ renders: Object.fromEntries(entries) });
+  }
+  addCampaignSource(projectId) {
+    const id = this.state.campaigns.currentId;
+    return this.campaignAction(() => this.api.addCampaignSource(id, { projectId }), async (saved) => {
+      this.campaignState(c => ({ list: c.list.map(x => x.id === saved.id ? saved : x) }));
+      await this.loadCampaignRenders(saved);
+    });
+  }
+  removeCampaignSource(projectId) {
+    const id = this.state.campaigns.currentId;
+    return this.campaignAction(() => this.api.removeCampaignSource(id, projectId), (saved) => this.campaignState(c => ({ list: c.list.map(x => x.id === saved.id ? saved : x) })));
+  }
+  setCheckInput(renderId, patch) { this.campaignState(c => ({ inputs: { ...c.inputs, [renderId]: { platform: '', caption: '', ...c.inputs[renderId], ...patch } } })); }
+  checkRender(renderId) {
+    const id = this.state.campaigns.currentId;
+    const input = this.state.campaigns.inputs[renderId] || {};
+    return this.campaignAction(() => this.api.checkCampaignClip(id, { renderId, platform: input.platform || null, caption: input.caption || '' }),
+      (result) => this.campaignState(c => ({ checks: { ...c.checks, [renderId]: result } })));
+  }
+  // Editor: the pre-render check for campaign footage.
+  async checkClipBeforeRender(clipId, burnDisclosure = this.state.burnDisclosure) {
+    const campaign = this.campaignForProject(this.state.projectId);
+    if (!campaign || !clipId) return this.setState({ campaignCheck: null });
+    try {
+      const result = await this.api.checkCampaignClip(campaign.id, { projectId: this.state.projectId, clipId, burnDisclosure });
+      if (this.state.previewId === clipId) this.setState({ campaignCheck: result });
+    } catch (e) { if (!this.handleAuth(e)) this.setState({ campaignCheck: null }); }
+  }
+  setBurnDisclosure(on) { this.setState({ burnDisclosure: on }); this.checkClipBeforeRender(this.state.previewId, on); }
+
   // ---------- Auto-posting queue ----------
   autopostForm(settings, social) {
     if (settings) return JSON.parse(JSON.stringify({ tiktok: { privacy: '', allow_comment: false, allow_duet: false, allow_stitch: false, is_aigc: false, consent: false }, ...settings, tiktok: settings.tiktok || { privacy: '', allow_comment: false, allow_duet: false, allow_stitch: false, is_aigc: false, consent: false } }));
@@ -504,6 +604,7 @@ class Component extends DCLogic {
   async openProject(p) {
     this.stopPolling();
     this.setState({ projectId: p.id, project: p, transcript: null, clipsRes: null, drafts: {}, selected: {}, status: null, renderedClips: [], result: null, renderError: null, previewId: null });
+    if (!this.state.campaigns.loaded) this.loadCampaigns();
     if (p.status === 'expired') return this.notify('This project’s analysis has expired under the 30-day retention policy.');
     if (p.status === 'ready') return this.openSuggestions(p.id);
     this.setState({ route: 'processing' });
@@ -807,7 +908,8 @@ class Component extends DCLogic {
     }
     this.setState({ renderingId: clipId, renderError: null });
     try {
-      const result = await this.api.renderClip(projectId, { clipId, resolution: this.state.resolution, captions: burnCaptions, framing });
+      const campaign = this.campaignForProject(projectId);
+      const result = await this.api.renderClip(projectId, { clipId, resolution: this.state.resolution, captions: burnCaptions, framing, ...(campaign ? { burnDisclosure: this.state.burnDisclosure } : {}) });
       if (this.state.projectId !== projectId || !this.state.me) return result;
       const rendered = { ...result, url: this.mediaUrl(result.url), downloadUrl: this.mediaUrl(result.downloadUrl || result.url), hook: clip?.hook };
       this.setState({ result: rendered, ...(this.state.route === 'editor' && this.state.previewId === clipId ? { route: 'result' } : {}) });
@@ -1217,7 +1319,7 @@ class Component extends DCLogic {
       isRendering: s.renderingId === c.id, canRender: !!s.selected[c.id],
       renderLabel: s.renderingId === c.id ? 'Rendering MP4…' : 'Render Short (1080p)',
       border: s.selected[c.id] ? 'var(--color-accent)' : 'var(--color-divider)',
-      preview: () => { this.setState({ previewId: c.id, route: 'editor', renderError: null }); if (s.captions.clipId !== c.id) this.loadCaptions(c.id); }, select: () => selectClip(c.id),
+      preview: () => { this.setState({ previewId: c.id, route: 'editor', renderError: null, burnDisclosure: false, campaignCheck: null }); if (s.captions.clipId !== c.id) this.loadCaptions(c.id); this.checkClipBeforeRender(c.id, false); }, select: () => selectClip(c.id),
       render: () => this.renderClip(c.id),
     }));
     const renderedClips = s.renderedClips.map((r) => ({
@@ -1360,11 +1462,18 @@ class Component extends DCLogic {
       testSummary: tr.length ? (tr.length - failed) + ' passed · ' + failed + ' failed · ' + tr.length + ' of ' + total + ' run' : total + ' tests against the mock backend and HTTP client. Each test builds its own isolated backend with a fake clock.',
       toast: s.toast,
     };
-    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
+    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
     Object.assign(values, {
       publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
       story: this.storyView(),
       publishBack: () => (s.result?.fromAutopost ? this.go('autopost') : s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
+      campaignProjects: s.projects.filter(p => p.sourceType === 'upload' && p.status !== 'deleted').map(p => ({ id: p.id, name: p.name })),
+      campaigns: s.campaigns, loadCampaigns: () => this.loadCampaigns(), newCampaign: () => this.newCampaign(), editCampaign: c => this.editCampaign(c),
+      editCampaignForm: patch => this.editCampaignForm(patch), setCampaignBrief: brief => this.campaignState({ brief }), extractBrief: () => this.extractBrief(), saveCampaign: () => this.saveCampaign(),
+      deleteCampaign: id => this.deleteCampaign(id), openCampaign: id => this.openCampaign(id), addCampaignSource: id => this.addCampaignSource(id), removeCampaignSource: id => this.removeCampaignSource(id),
+      setCheckInput: (id, patch) => this.setCheckInput(id, patch), checkRender: id => this.checkRender(id),
+      editorCampaign: this.campaignForProject(s.projectId), burnDisclosure: s.burnDisclosure, setBurnDisclosure: on => this.setBurnDisclosure(on), campaignCheck: s.campaignCheck,
+      checkClipBeforeRender: () => this.checkClipBeforeRender(s.previewId),
       autopost: s.autopost, loadAutopost: () => this.loadAutopost(), editAutopost: patch => this.editAutopost(patch), saveAutopostSettings: () => this.saveAutopostSettings(),
       selectAutopost: (id, on) => this.setState(t => ({ autopost: { ...t.autopost, selected: { ...t.autopost.selected, [id]: on } } })),
       selectAllAutopost: on => this.setState(t => ({ autopost: { ...t.autopost, selected: on ? Object.fromEntries((t.autopost.data?.candidates || []).map(c => [c.render_id, true])) : {} } })),

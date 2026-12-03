@@ -427,6 +427,16 @@ It's discovered automatically and appears in `GET /v1/story-genres`, ordered by 
 
 Run `make test` and `make lint` from the repository root. Worker and transcription tests use a fake transcriber and highlight tests a mocked LLM; neither Whisper nor the Claude API runs in the test suite. Tests cover the existing and social routes, source and rendered video range streaming, render storage and cleanup, restart persistence, multi-instance access, concurrency, transaction rollback, foreign keys, idempotency, usage, and PostgreSQL DDL compilation. `make test-frontend` also runs an isolated live HTTP integration test.
 
+## Clipper Mode (campaigns)
+
+For paid clipping campaigns (Content Rewards / Whop, Vyro, Clipping.net). Phase 1 covers campaigns, brief drafts and compliance; fingerprints, multi-account posting and earnings come next.
+
+- **Campaigns** (`/v1/campaigns`) store the brief's rules: CPM, max payout per clip, minimum views, allowed platforms, required caption text, #hashtags, @mentions and links, the disclosure (text, caption and/or on screen, how many seconds), banned styles, clip length, pre-approval, posts per clip per account, status and notes.
+- **Brief drafts.** `POST /v1/campaign-briefs` sends the pasted brief to `CAMPAIGN_MODEL` (default `claude-opus-5-5`; `openai:<model>` also works) as quoted data and returns a draft with the fields it `found`, the ones `missing`, and notes on anything ambiguous or invalid. It never saves: the creator reviews the form and saves with `POST /v1/campaigns`. Each draft uses one monthly AI action.
+- **Footage** is uploaded videos only (`POST /v1/campaigns/{id}/sources`). A video is footage for one campaign, and every clip cut from it is checked against that campaign.
+- **Compliance.** `POST /v1/campaigns/{id}/check` returns each rule as pass, fail or manual with the reason. Before render (a project and clip): source, length, and the on-screen disclosure setting. Before posting (a render, platform and caption): also 9:16, allowed platform, required caption elements, caption disclosure, the burned-in disclosure covering the first seconds, and an active campaign; banned styles and pre-approval are manual reminders. Rendering campaign footage that would break the brief returns `422 COMPLIANCE_FAILED`. `burnDisclosure: true` on a render adds the disclosure as a boxed caption at the top for the first seconds, and the render records `{text, start, end}`.
+- Deleting a project removes it from its campaign; deleting the account deletes the campaigns.
+
 ## Social publishing
 
 Connect accounts under **Settings → Social Accounts**, then open a rendered Short and choose **Review & publish**. YouTube, TikTok, X and Instagram use separate official API adapters, encrypted user OAuth tokens and independent persistent publishing jobs, posted now or at a scheduled time. Start `make worker` in a second terminal using the same environment, database and media directory as `make run`. Platforms default disabled until configured.

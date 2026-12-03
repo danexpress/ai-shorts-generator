@@ -501,6 +501,66 @@ test('signing out removes rendered media and usage from the redesigned workspace
   assert.equal(page.state.renderError, null);
 });
 
+test('campaign briefs become an editable draft that is saved only on Save campaign', async t => {
+  const calls = [];
+  const saved = { id: 'cmp_1', name: 'Acme', platform: 'vyro', sources: [], status: 'draft', allowed_platforms: ['tiktok'], required_text: [], required_hashtags: ['#acme'], required_mentions: [], required_links: [], disclosure_placement: 'none', disclosure_seconds: 3, repost_limit: 1 };
+  const api = {
+    me: async () => session, listProjects: async () => [],
+    listCampaigns: async () => calls.some(c => c[0] === 'create') ? [saved] : [],
+    extractCampaignBrief: async (body) => { calls.push(['extract', body]); return { draft: { ...saved, cpm: 2.5, id: undefined, sources: undefined }, found: ['name', 'cpm'], missing: ['url'], notes: ['Check the cap.'] }; },
+    createCampaign: async (body) => { calls.push(['create', body]); return saved; },
+    getProjectDownloads: async () => [],
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.newCampaign();
+  assert.equal(page.state.route, 'campaignEdit');
+  page.campaignState({ brief: 'Acme campaign: $2.50 CPM, TikTok only, #acme required in every caption.' });
+  await page.extractBrief();
+  assert.deepEqual(calls.map(c => c[0]), ['extract']);  // drafting never saves
+  assert.equal(page.state.campaigns.form.cpm, 2.5);
+  assert.equal(page.state.campaigns.extraction.found.join(','), 'name,cpm');
+  page.editCampaignForm({ cpm: '3' });  // the creator corrects a drafted value
+  await page.saveCampaign();
+  const body = calls.find(c => c[0] === 'create')[1];
+  assert.equal(body.cpm, 3);
+  assert.equal(body.brief, 'Acme campaign: $2.50 CPM, TikTok only, #acme required in every caption.');
+  assert.equal('sources' in body || 'id' in body, false);
+  assert.equal(page.state.route, 'campaign');
+  assert.equal(page.state.campaigns.currentId, 'cmp_1');
+});
+
+test('campaign footage renders with the disclosure flag and is checked before posting', async t => {
+  const renders = [], checks = [];
+  const campaign = { id: 'cmp_1', name: 'Acme', sources: ['prj_1'], disclosure_placement: 'on_screen', disclosure_text: '#ad', disclosure_seconds: 3 };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [campaign], getProjectDownloads: async () => [],
+    renderClip: async (id, body) => { renders.push(body); throw new S.ApiError('COMPLIANCE_FAILED', 'Breaks the brief', 422); },
+    checkCampaignClip: async (id, body) => { checks.push(body); return { ok: true, campaignId: id, stage: body.renderId ? 'post' : 'render', rules: [] }; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  await page.loadCampaigns();
+  page.setState({ projectId: 'prj_1', previewId: 'clp_1', clipsRes: { clips: [{ id: 'clp_1', hook: 'Hook' }] } });
+  assert.equal(page.renderVals().appProps.v.editorCampaign.id, 'cmp_1');
+  page.setBurnDisclosure(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(JSON.stringify(checks[0]), JSON.stringify({ projectId: 'prj_1', clipId: 'clp_1', burnDisclosure: true }));
+  await page.renderClip('clp_1');
+  assert.equal(renders[0].burnDisclosure, true);
+  assert.equal(page.state.renderError, 'Breaks the brief');
+  page.setState({ projectId: 'prj_other' });  // not campaign footage: no flag is sent
+  await page.renderClip('clp_1');
+  assert.equal('burnDisclosure' in renders[1], false);
+  await page.openCampaign('cmp_1');
+  page.setCheckInput('rnd_1', { platform: 'tiktok', caption: 'Watch #ad' });
+  await page.checkRender('rnd_1');
+  assert.equal(JSON.stringify(checks[1]), JSON.stringify({ renderId: 'rnd_1', platform: 'tiktok', caption: 'Watch #ad' }));
+  assert.equal(page.state.campaigns.checks.rnd_1.stage, 'post');
+});
+
 test('the usage page shows this month\'s AI actions and tokens', async t => {
   const ai = { usedActions: 7, limitActions: 100, remainingActions: 93, inputTokens: 12000, outputTokens: 3400 };
   const api = { me: async () => session, listProjects: async () => [], getUsage: async () => ({ usedMinutes: 1, limitMinutes: 60, remainingMinutes: 59, entries: [], ai }) };
