@@ -119,6 +119,10 @@ class Settings:
     story_fallbacks: str = field(
         default_factory=lambda: os.environ.get("STORY_FALLBACKS", "default").strip().lower()
     )
+    # Clipper Mode: reads pasted campaign briefs into a draft (Claude, or openai:<model>).
+    campaign_model: str = field(
+        default_factory=lambda: os.environ.get("CAMPAIGN_MODEL", "claude-opus-5-5").strip()
+    )
     # Story Mode voiceover: kokoro (local, free) | elevenlabs (hosted) | demo (tones).
     story_tts_provider: str = field(
         default_factory=lambda: os.environ.get("STORY_TTS_PROVIDER", "kokoro").strip().lower()

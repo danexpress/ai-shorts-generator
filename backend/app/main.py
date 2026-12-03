@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from starlette.exceptions import HTTPException
 
+from .campaigns.service import CampaignService
 from .config import Settings
 from .database import Database
 from .db_models import DatabaseState, UserRecord
@@ -22,6 +23,7 @@ from .retention import start_retention
 from .routers import (
     analysis,
     auth,
+    campaigns,
     captions,
     media,
     projects,
@@ -119,6 +121,7 @@ def create_app(
     app.state.social_publishing = PublishingService(
         database, settings, app.state.social_accounts, clock
     )
+    app.state.campaigns = CampaignService(database, settings, clock)
     app.state.social_autopost = AutopostService(
         database, app.state.social_publishing, app.state.social_copy, clock
     )
@@ -193,6 +196,7 @@ def create_app(
         captions.router,
         usage.router,
         social.router,
+        campaigns.router,
         story.router,
     ):
         app.include_router(router)

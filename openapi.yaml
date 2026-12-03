@@ -2968,6 +2968,335 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/campaigns:
+    get:
+      tags:
+      - Campaigns
+      summary: List Campaigns
+      operationId: listCampaigns
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/CampaignView'
+                type: array
+                title: Response Listcampaigns
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+    post:
+      tags:
+      - Campaigns
+      summary: Create Campaign
+      description: Save a campaign the creator confirmed (for example after reviewing a brief draft).
+      operationId: createCampaign
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/campaign-briefs:
+    post:
+      tags:
+      - Campaigns
+      summary: Extract Brief
+      description: 'Read a pasted brief into a draft. Nothing is saved: the creator reviews the draft
+
+        and saves it with createCampaign. Uses one monthly AI action.'
+      operationId: extractCampaignBrief
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignBriefRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignBriefDraft'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/campaigns/{id}:
+    get:
+      tags:
+      - Campaigns
+      summary: Get Campaign
+      operationId: getCampaign
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+      - Campaigns
+      summary: Update Campaign
+      operationId: updateCampaign
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags:
+      - Campaigns
+      summary: Delete Campaign
+      operationId: deleteCampaign
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/campaigns/{id}/sources:
+    post:
+      tags:
+      - Campaigns
+      summary: Add Source
+      description: Mark an uploaded video as this campaign's footage (one campaign per video).
+      operationId: addCampaignSource
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignSourceRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/campaigns/{id}/sources/{projectId}:
+    delete:
+      tags:
+      - Campaigns
+      summary: Remove Source
+      operationId: removeCampaignSource
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Projectid
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/campaigns/{id}/check:
+    post:
+      tags:
+      - Campaigns
+      summary: Check Clip
+      description: 'Check a suggested clip (before render) or a render with its platform and caption
+
+        (before posting) against the campaign''s brief, rule by rule.'
+      operationId: checkCampaignClip
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignCheckRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignCheckResult'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -3662,6 +3991,10 @@ components:
           description: Preset ID; defaults to the track's preset.
         framing:
           $ref: '#/components/schemas/Framing'
+        burnDisclosure:
+          type: boolean
+          default: false
+          description: Campaign footage only. Burn the campaign's disclosure into the first seconds.
     RenderedClip:
       type: object
       required:
@@ -3713,6 +4046,10 @@ components:
         captionPreset:
           type: string
           nullable: true
+        disclosure:
+          type: object
+          nullable: true
+          description: 'The burned-in campaign disclosure: text, start and end in seconds.'
     Scores:
       type: object
       required:
@@ -6754,6 +7091,451 @@ components:
       additionalProperties: false
       type: object
       title: AutopostYouTube
+    CampaignBody:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        platform:
+          type: string
+          enum:
+          - content_rewards
+          - vyro
+          - clipping_net
+          - other
+          title: Platform
+          default: other
+        url:
+          title: Url
+          type: string
+          maxLength: 2000
+          nullable: true
+        cpm:
+          title: Cpm
+          type: number
+          maximum: 10000.0
+          minimum: 0.0
+          nullable: true
+        max_payout_per_clip:
+          title: Max Payout Per Clip
+          type: number
+          maximum: 1000000.0
+          minimum: 0.0
+          nullable: true
+        min_views:
+          title: Min Views
+          type: integer
+          minimum: 0.0
+          nullable: true
+        allowed_platforms:
+          items:
+            type: string
+            enum:
+            - youtube
+            - tiktok
+            - x
+            - instagram
+          type: array
+          maxItems: 4
+          title: Allowed Platforms
+        required_text:
+          items:
+            type: string
+          type: array
+          maxItems: 20
+          title: Required Text
+        required_hashtags:
+          items:
+            type: string
+          type: array
+          maxItems: 30
+          title: Required Hashtags
+        required_mentions:
+          items:
+            type: string
+          type: array
+          maxItems: 20
+          title: Required Mentions
+        required_links:
+          items:
+            type: string
+          type: array
+          maxItems: 10
+          title: Required Links
+        disclosure_text:
+          title: Disclosure Text
+          type: string
+          maxLength: 300
+          nullable: true
+        disclosure_placement:
+          type: string
+          enum:
+          - none
+          - caption
+          - on_screen
+          - both
+          title: Disclosure Placement
+          default: none
+        disclosure_seconds:
+          type: number
+          maximum: 30.0
+          minimum: 0.5
+          title: Disclosure Seconds
+          default: 3
+        banned_styles:
+          title: Banned Styles
+          type: string
+          maxLength: 4000
+          nullable: true
+        min_seconds:
+          title: Min Seconds
+          type: number
+          maximum: 600.0
+          minimum: 0.0
+          nullable: true
+        max_seconds:
+          title: Max Seconds
+          type: number
+          maximum: 600.0
+          minimum: 1.0
+          nullable: true
+        pre_approval:
+          type: boolean
+          title: Pre Approval
+          default: false
+        repost_limit:
+          type: integer
+          maximum: 100.0
+          minimum: 1.0
+          title: Repost Limit
+          default: 1
+        status:
+          type: string
+          enum:
+          - draft
+          - active
+          - paused
+          - ended
+          title: Status
+          default: draft
+        notes:
+          title: Notes
+          type: string
+          maxLength: 10000
+          nullable: true
+        brief:
+          title: Brief
+          type: string
+          maxLength: 50000
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: CampaignBody
+    CampaignBriefDraft:
+      properties:
+        draft:
+          additionalProperties: true
+          type: object
+          title: Draft
+        found:
+          items:
+            type: string
+          type: array
+          title: Found
+        missing:
+          items:
+            type: string
+          type: array
+          title: Missing
+        notes:
+          items:
+            type: string
+          type: array
+          title: Notes
+      type: object
+      required:
+      - draft
+      - found
+      - missing
+      - notes
+      title: CampaignBriefDraft
+      description: Extracted values for the creator to confirm. Never saved by the extraction.
+    CampaignBriefRequest:
+      properties:
+        brief:
+          type: string
+          maxLength: 50000
+          minLength: 20
+          title: Brief
+      additionalProperties: false
+      type: object
+      required:
+      - brief
+      title: CampaignBriefRequest
+    CampaignCheckRequest:
+      properties:
+        projectId:
+          title: Projectid
+          type: string
+          maxLength: 40
+          nullable: true
+        clipId:
+          title: Clipid
+          type: string
+          maxLength: 40
+          nullable: true
+        renderId:
+          title: Renderid
+          type: string
+          maxLength: 40
+          nullable: true
+        platform:
+          title: Platform
+          type: string
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          nullable: true
+        caption:
+          title: Caption
+          type: string
+          maxLength: 5000
+          nullable: true
+        burnDisclosure:
+          type: boolean
+          title: Burndisclosure
+          default: false
+      additionalProperties: false
+      type: object
+      title: CampaignCheckRequest
+      description: 'What to check: a suggested clip (before render) or a render (before posting).'
+    CampaignCheckResult:
+      properties:
+        ok:
+          type: boolean
+          title: Ok
+        campaignId:
+          type: string
+          title: Campaignid
+        stage:
+          type: string
+          enum:
+          - render
+          - post
+          title: Stage
+        rules:
+          items:
+            $ref: '#/components/schemas/CampaignRuleResult'
+          type: array
+          title: Rules
+      type: object
+      required:
+      - ok
+      - campaignId
+      - stage
+      - rules
+      title: CampaignCheckResult
+    CampaignRuleResult:
+      properties:
+        rule:
+          type: string
+          title: Rule
+        status:
+          type: string
+          enum:
+          - pass
+          - fail
+          - manual
+          title: Status
+        message:
+          type: string
+          title: Message
+      type: object
+      required:
+      - rule
+      - status
+      - message
+      title: CampaignRuleResult
+    CampaignSourceRequest:
+      properties:
+        projectId:
+          type: string
+          maxLength: 40
+          minLength: 1
+          title: Projectid
+      additionalProperties: false
+      type: object
+      required:
+      - projectId
+      title: CampaignSourceRequest
+    CampaignView:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        platform:
+          type: string
+          enum:
+          - content_rewards
+          - vyro
+          - clipping_net
+          - other
+          title: Platform
+          default: other
+        url:
+          title: Url
+          type: string
+          maxLength: 2000
+          nullable: true
+        cpm:
+          title: Cpm
+          type: number
+          maximum: 10000.0
+          minimum: 0.0
+          nullable: true
+        max_payout_per_clip:
+          title: Max Payout Per Clip
+          type: number
+          maximum: 1000000.0
+          minimum: 0.0
+          nullable: true
+        min_views:
+          title: Min Views
+          type: integer
+          minimum: 0.0
+          nullable: true
+        allowed_platforms:
+          items:
+            type: string
+            enum:
+            - youtube
+            - tiktok
+            - x
+            - instagram
+          type: array
+          maxItems: 4
+          title: Allowed Platforms
+        required_text:
+          items:
+            type: string
+          type: array
+          maxItems: 20
+          title: Required Text
+        required_hashtags:
+          items:
+            type: string
+          type: array
+          maxItems: 30
+          title: Required Hashtags
+        required_mentions:
+          items:
+            type: string
+          type: array
+          maxItems: 20
+          title: Required Mentions
+        required_links:
+          items:
+            type: string
+          type: array
+          maxItems: 10
+          title: Required Links
+        disclosure_text:
+          title: Disclosure Text
+          type: string
+          maxLength: 300
+          nullable: true
+        disclosure_placement:
+          type: string
+          enum:
+          - none
+          - caption
+          - on_screen
+          - both
+          title: Disclosure Placement
+          default: none
+        disclosure_seconds:
+          type: number
+          maximum: 30.0
+          minimum: 0.5
+          title: Disclosure Seconds
+          default: 3
+        banned_styles:
+          title: Banned Styles
+          type: string
+          maxLength: 4000
+          nullable: true
+        min_seconds:
+          title: Min Seconds
+          type: number
+          maximum: 600.0
+          minimum: 0.0
+          nullable: true
+        max_seconds:
+          title: Max Seconds
+          type: number
+          maximum: 600.0
+          minimum: 1.0
+          nullable: true
+        pre_approval:
+          type: boolean
+          title: Pre Approval
+          default: false
+        repost_limit:
+          type: integer
+          maximum: 100.0
+          minimum: 1.0
+          title: Repost Limit
+          default: 1
+        status:
+          type: string
+          enum:
+          - draft
+          - active
+          - paused
+          - ended
+          title: Status
+          default: draft
+        notes:
+          title: Notes
+          type: string
+          maxLength: 10000
+          nullable: true
+        brief:
+          title: Brief
+          type: string
+          maxLength: 50000
+          nullable: true
+        id:
+          type: string
+          title: Id
+        sources:
+          items:
+            type: string
+          type: array
+          title: Sources
+        created_at:
+          type: integer
+          title: Created At
+        updated_at:
+          type: integer
+          title: Updated At
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - id
+      - sources
+      - created_at
+      - updated_at
+      title: CampaignView
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

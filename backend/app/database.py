@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from .campaigns import db_models as campaign_models  # noqa: F401
 from .db_models import Base, DatabaseState
 from .social import db_models as social_models  # noqa: F401
 
@@ -73,7 +74,7 @@ class Database:
                 ("stage_progress", "FLOAT"),
             ],
             "transcripts": [("source_digest", "VARCHAR(64)")],
-            "renders": [("framing", "VARCHAR(10)"), ("captions", "JSON")],
+            "renders": [("framing", "VARCHAR(10)"), ("captions", "JSON"), ("disclosure", "JSON")],
             "users": [
                 ("google_sub", "VARCHAR(255)"),
                 ("avatar_url", "TEXT"),

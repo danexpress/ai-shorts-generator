@@ -160,6 +160,8 @@ class RenderRecord(Base):
     framing: Mapped[str | None] = mapped_column(String(10))
     # Snapshot of the burned-in captions ({preset, clipStart, chunks}) for SRT/ASS export.
     captions: Mapped[dict | None] = mapped_column(JSON)
+    # A burned-in campaign disclosure: {text, start, end} in seconds from the clip start.
+    disclosure: Mapped[dict | None] = mapped_column(JSON)
 
 
 class CaptionTrackRecord(Base):

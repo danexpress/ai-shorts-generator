@@ -271,6 +271,8 @@ class RenderRequest(RequestModel):
     captions: bool = True
     captionPreset: str | None = Field(default=None, max_length=40)
     framing: Framing = "crop"
+    # Campaign footage only: burn the campaign's disclosure into the first seconds.
+    burnDisclosure: bool = False
 
 
 class CaptionWord(BaseModel):
@@ -371,6 +373,8 @@ class RenderedClip(BaseModel):
     framing: Framing = "fit"
     captions: bool = False
     captionPreset: str | None = None
+    # The burned-in campaign disclosure, {text, start, end} in seconds, when there is one.
+    disclosure: dict | None = None
 
 
 class Scores(BaseModel):

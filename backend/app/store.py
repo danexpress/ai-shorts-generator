@@ -719,6 +719,9 @@ class Store:
         from .social.db_models import AutopostItem, PublishBatch, PublishJob
 
         self.db.execute(delete(AutopostItem).where(AutopostItem.project_id == p.id))
+        from .campaigns.db_models import CampaignSourceRecord
+
+        self.db.execute(delete(CampaignSourceRecord).where(CampaignSourceRecord.project_id == p.id))
         batch_ids = select(PublishBatch.id).where(PublishBatch.project_id == p.id)
         self.db.execute(
             update(PublishJob)

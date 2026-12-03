@@ -3,10 +3,12 @@
 import re
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from sqlalchemy import select
 
 from ..auth import StoreDep, UserDep
+from ..campaigns.service import require_render_compliance
+from ..captions.formats import with_disclosure
 from ..captions.presets import FONTS_DIR, PRESETS
 from ..captions.service import render_captions, track_view
 from ..db_models import RenderRecord, UploadRecord
@@ -20,7 +22,9 @@ router = APIRouter(prefix="/v1/projects", tags=["Renders"])
 
 
 @router.post("/{id}/render", response_model=RenderedClip, operation_id="renderClip")
-def render_project_clip(id: str, body: RenderRequest, store: StoreDep, user: UserDep):
+def render_project_clip(
+    id: str, body: RenderRequest, request: Request, store: StoreDep, user: UserDep
+):
     project = store.owned(user, id)
     if project.status != "ready" or project.clipsStale or not project.currentRunId:
         raise ApiError("INVALID_STATE", "Project suggestions must be ready before rendering.", 409)
@@ -43,6 +47,16 @@ def render_project_clip(id: str, body: RenderRequest, store: StoreDep, user: Use
         if (body.captions)
         else None
     )
+    # Campaign footage must follow its brief; refuse a render that would break it.
+    campaign = require_render_compliance(
+        request.app.state.campaigns, store.db, project, clip, body.burnDisclosure
+    )
+    disclosure = None
+    ass = captions[0] if captions else None
+    if campaign and body.burnDisclosure:
+        end = round(min(campaign.disclosure_seconds, clip["duration"]), 3)
+        disclosure = {"text": campaign.disclosure_text, "start": 0.0, "end": end}
+        ass = with_disclosure(ass, campaign.disclosure_text, end, body.captionPreset)
 
     render_id = "rnd_" + uuid.uuid4().hex
     render_root = (store.settings.media_dir / "renders").resolve()
@@ -59,7 +73,7 @@ def render_project_clip(id: str, body: RenderRequest, store: StoreDep, user: Use
             body.resolution,
             store.settings.ffmpeg_binary,
             framing=body.framing,
-            captions_ass=captions[0] if captions else None,
+            captions_ass=ass,
             fonts_dir=FONTS_DIR,
         )
         temporary.replace(destination)
@@ -93,6 +107,7 @@ def render_project_clip(id: str, body: RenderRequest, store: StoreDep, user: Use
         expiresAt=expires_at,
         framing=body.framing,
         captions=captions[1] if captions else None,
+        disclosure=disclosure,
     )
     store.db.add(record)
     store.db.flush()
@@ -119,4 +134,5 @@ def render_project_clip(id: str, body: RenderRequest, store: StoreDep, user: Use
         "framing": body.framing,
         "captions": captions is not None,
         "captionPreset": captions[1]["preset"] if captions else None,
+        "disclosure": disclosure,
     }

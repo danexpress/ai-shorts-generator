@@ -181,3 +181,28 @@ def build_srt(chunks: list[dict], clip_start: float, options: ChunkOptions = DEF
             f"{srt_time(chunk['end'] - clip_start)}\n{text}\n"
         )
     return "\n".join(cues)
+
+
+def with_disclosure(ass: str | None, text: str, end: float, preset_id: str | None = None) -> str:
+    """Add an on-screen disclosure (e.g. "#ad", "Paid partnership") from 0 s to `end`.
+
+    It sits at the top of the frame in a boxed style so it can't be mistaken for, or hidden
+    by, the karaoke captions. Without captions, a caption-free ASS document is created.
+    """
+    from .presets import get_preset
+
+    preset = get_preset(preset_id)
+    if ass is None:
+        ass = build_ass([], preset, 0)
+    style = (
+        f"Style: Disclosure,{preset.font_name},52,&H00FFFFFF,&H00FFFFFF,&H00000000,&H66000000,"
+        "0,0,0,0,100,100,0,0,3,14,0,8,80,80,140,1"
+    )
+    lines = ass.split("\n")
+    index = next(i for i, line in enumerate(lines) if line.startswith("Style: "))
+    lines.insert(index + 1, style)
+    event = f"Dialogue: 1,{ass_time(0)},{ass_time(end)},Disclosure,,0,0,0,,{escape_ass(text)}"
+    while lines and lines[-1] == "":
+        lines.pop()
+    lines += [event, ""]
+    return "\n".join(lines)
