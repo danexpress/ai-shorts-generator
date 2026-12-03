@@ -16,6 +16,7 @@ from .config import Settings
 from .database import Database
 from .db_models import DatabaseState, UserRecord
 from .errors import ApiError, error_response
+from .factory.review import ReviewService
 from .factory.service import FactoryService
 from .google_auth import GoogleOIDC
 from .media_probe import probe_source
@@ -125,6 +126,7 @@ def create_app(
     )
     app.state.campaigns = CampaignService(database, settings, clock)
     app.state.factory = FactoryService(database, settings, clock)
+    app.state.review = ReviewService(database, settings, clock)
     app.state.social_autopost = AutopostService(
         database, app.state.social_publishing, app.state.social_copy, clock
     )

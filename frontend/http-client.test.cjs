@@ -632,6 +632,52 @@ test('clip factory: folders, scanning, moments and approval go through the API',
   assert.deepEqual(calls.map(c => c[0]).filter(c => c !== 'get'), ['add', 'scan', 'moments', 'approve']);
 });
 
+test('review queue: keyboard approve, reject with a numbered reason, back, edit', async t => {
+  const calls = [];
+  const card = (id, score) => ({ moment_id: id, campaign_id: 'cmp_1', campaign_name: 'Acme', project_id: 'prj', hook: 'Hook ' + id, score, scores: { hook: 8 }, reason: 'Good.', review_status: null, chosen_variant_id: null,
+    variants: [1, 2].map(n => ({ id: id + '_v' + n, number: n, hook_text: 'Line ' + n, caption_preset: 'clean-bold', duration: 15, url: '/v1/rendered/r_' + id + n })) });
+  const stats = { decided_today: 0, approved_today: 0, rejected_today: 0, median_seconds_per_clip: null };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [],
+    getReviewQueue: async () => ({ items: [card('m1', 9), card('m2', 8), card('m3', 7)], remaining: 3, reasons: { weak_hook: 'Weak hook', unclear: 'Unclear' }, presets: ['clean-bold', 'creator-pop'], stats }),
+    decideMoment: async (id, body) => { calls.push(['decide', id, body]); return { moment_id: id, review_status: body.decision === 'approve' ? 'accepted' : 'rejected', stats }; },
+    editVariant: async (id, body) => { calls.push(['edit', id, body]); return { variant_id: id, status: 'queued' }; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  let clock = 1000;
+  page.reviewNow = () => clock;
+  await page.componentDidMount();
+  page.go('review');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.reviewItem().moment_id, 'm1');
+  clock += 4200;
+  assert.equal(page.reviewKey('v'), true);  // second cut
+  assert.equal(page.reviewKey('a'), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(JSON.stringify(calls[0]), JSON.stringify(['decide', 'm1', { decision: 'approve', variantId: 'm1_v2', msOnClip: 4200 }]));
+  assert.equal(page.reviewItem().moment_id, 'm2');
+  page.reviewKey('r');
+  assert.equal(page.state.review.mode, 'reject');
+  page.reviewKey('2');  // the second quick reason
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[1][2].reason, 'unclear');
+  assert.equal(page.reviewItem().moment_id, 'm3');
+  page.reviewKey('k');  // back to m2, still marked rejected
+  assert.equal(page.reviewItem().decided, 'rejected');
+  page.reviewKey('k');  // m1 shows the approved cut
+  assert.equal(page.reviewVariant().id, 'm1_v2');
+  page.reviewKey('e');
+  assert.equal(page.state.review.mode, 'edit');
+  assert.equal(page.reviewKey('a'), false);  // typing in the edit form never triggers shortcuts
+  page.reviewState(x => ({ edit: { ...x.edit, hookText: 'Sharper line' } }));
+  await page.reviewSaveEdit();
+  assert.equal(JSON.stringify(calls[2].slice(0, 2)), JSON.stringify(['edit', 'm1_v2']));
+  assert.equal(calls[2][2].hookText, 'Sharper line');
+  assert.equal('captionPreset' in calls[2][2], false);  // only what changed is sent
+  assert.equal(page.reviewKey('x'), false);
+});
+
 test('the usage page shows this month\'s AI actions and tokens', async t => {
   const ai = { usedActions: 7, limitActions: 100, remainingActions: 93, inputTokens: 12000, outputTokens: 3400 };
   const api = { me: async () => session, listProjects: async () => [], getUsage: async () => ({ usedMinutes: 1, limitMinutes: 60, remainingMinutes: 59, entries: [], ai }) };

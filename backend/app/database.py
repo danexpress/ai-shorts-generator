@@ -87,7 +87,9 @@ class Database:
                 ("qa_status", "VARCHAR(20)"),
                 ("qa_reasons", "JSON"),
                 ("qa_fixes", "INTEGER"),
+                ("review_status", "VARCHAR(20)"),
             ],
+            "moments": [("review_status", "VARCHAR(20)")],
             "publish_batches": [("scheduled_at", "BIGINT")],
             "publish_jobs": [("scheduled_at", "BIGINT")],
             "story_projects": [

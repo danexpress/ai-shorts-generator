@@ -76,6 +76,8 @@ class MomentRecord(Base):
     tier: Mapped[str] = mapped_column(String(10))  # cheap | escalated
     rank: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20))  # candidate | approved | rejected
+    # Human review: null (not reviewed) | accepted (one variant chosen) | rejected
+    review_status: Mapped[str | None] = mapped_column(String(20), index=True)
     created_at: Mapped[int] = mapped_column(BigInteger)
 
 
@@ -109,8 +111,27 @@ class VariantRecord(Base):
     qa_status: Mapped[str | None] = mapped_column(String(20), index=True)
     qa_reasons: Mapped[list | None] = mapped_column(JSON)
     qa_fixes: Mapped[int | None] = mapped_column(Integer)  # automatic re-renders so far
+    # Human review: null (waiting) | approved (the one to schedule) | not_chosen | rejected
+    review_status: Mapped[str | None] = mapped_column(String(20), index=True)
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class ReviewDecisionRecord(Base):
+    """One review decision, kept as history: what was decided, why, and how long the
+    clip was on screen. Rejection reasons and timings feed the learning loop."""
+
+    __tablename__ = "review_decisions"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(String(40), index=True)
+    moment_id: Mapped[str] = mapped_column(ForeignKey("moments.id", ondelete="CASCADE"), index=True)
+    variant_id: Mapped[str | None] = mapped_column(String(40))
+    decision: Mapped[str] = mapped_column(String(10))  # approve | reject | edit
+    reason: Mapped[str | None] = mapped_column(String(30))  # quick rejection reason
+    note: Mapped[str | None] = mapped_column(Text)
+    ms_on_clip: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
 class QAResultRecord(Base):

@@ -15,6 +15,7 @@
 <script src="./story-ui.js"></script>
 <script src="./campaign-ui.js"></script>
 <script src="./factory-ui.js"></script>
+<script src="./review-ui.js"></script>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -42,6 +43,8 @@ const PLATFORMS = ['youtube', 'tiktok', 'x', 'instagram'];
 const CAMPAIGNS_EMPTY = () => ({ list: [], loaded: false, loading: false, error: null, busy: false, currentId: null, form: null, brief: '', extraction: null, renders: {}, checks: {}, inputs: {}, exports: {}, posts: [] });
 const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', cpm: null, max_payout_per_clip: null, min_views: null, allowed_platforms: [], required_text: [], required_hashtags: [], required_mentions: [], required_links: [], disclosure_text: '', disclosure_placement: 'none', disclosure_seconds: 3, banned_styles: '', min_seconds: null, max_seconds: null, pre_approval: false, repost_limit: 1, status: 'draft', notes: '', brief: null });
 // Clip Factory: watched folders, sources, mined moments and variants.
+// Review queue: one card per moment; decided cards stay in the list so K can go back.
+const REVIEW_EMPTY = () => ({ campaignId: '', items: [], index: 0, loading: false, loaded: false, error: null, busy: false, mode: null, variantIndex: 0, muted: true, shownAt: 0, remaining: 0, reasons: {}, presets: [], stats: null, edit: { hookText: '', captionPreset: '' } });
 const FACTORY_EMPTY = () => ({ data: null, loading: false, error: null, busy: false, campaignId: '', projectId: null, moments: [], folder: { kind: 'local', path: '', prefix: '', endpointUrl: '', campaignId: '' } });
 // Auto-posting queue: the empty state, also used on sign-out.
 const AUTOPOST_EMPTY = () => ({ loading: false, error: null, busy: false, data: null, form: null, selected: {}, approved: false, creator: null });
@@ -82,7 +85,7 @@ class Component extends DCLogic {
     publishing: {loading:false, busy:false, error:null, copy:{}, selected:{}, settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}}, history:[], batch:null, creator:null, creatorError:null},
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
     autopost: AUTOPOST_EMPTY(),
-    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(),
+    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(),
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
     transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [], usageAi: null,
     np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
@@ -198,7 +201,7 @@ class Component extends DCLogic {
       publishing: {loading:false,busy:false,error:null,copy:{},selected:{},settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}},history:[],batch:null,creator:null,creatorError:null},
       social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
       autopost: AUTOPOST_EMPTY(),
-      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(),
+      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(),
       projects: [], projectId: null, project: null, status: null, uploading: false, uploadPct: 0,
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
       renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], usageAi: null, captionFiles: {},
@@ -269,6 +272,7 @@ class Component extends DCLogic {
     if (route === 'autopost') this.loadAutopost();
     if (route === 'campaigns') this.loadCampaigns();
     if (route === 'factory') { this.loadFactory(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
+    if (route === 'review') { this.loadReview(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
   }
   async loadSocialAccounts() {
     const epoch = this.sessionRequest;
@@ -440,6 +444,91 @@ class Component extends DCLogic {
     catch(e) { if(version===this.publishVersion&&!this.handleAuth(e)) this.setState(s=>({publishing:{...s.publishing,error:e.message}})); }
     finally { if(version===this.publishVersion) this.setState(s=>({publishing:{...s.publishing,busy:false}})); }
   }
+  // ---------- Review queue (J/K next/prev, A approve, R reject, E edit, V variant, M mute) ----------
+  reviewState(patch) { this.setState(s => ({ review: { ...s.review, ...(typeof patch === 'function' ? patch(s.review) : patch) } })); }
+  reviewNow() { return Date.now(); }
+  async loadReview(append = false) {
+    const epoch = this.sessionRequest;
+    const r = this.state.review;
+    if (!append) this.reviewState({ loading: true, error: null });
+    try {
+      const queue = await this.api.getReviewQueue(undefined, { query: { campaignId: r.campaignId || null } });
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      this.reviewState(x => {
+        const known = new Set(x.items.map(i => i.moment_id));
+        const fresh = queue.items.filter(i => !known.has(i.moment_id));
+        const items = append ? [...x.items, ...fresh] : queue.items;
+        return { items, index: append ? x.index : 0, variantIndex: 0, loading: false, loaded: true, remaining: queue.remaining, reasons: queue.reasons, presets: queue.presets, stats: queue.stats, shownAt: append ? x.shownAt : this.reviewNow(), mode: append ? x.mode : null };
+      });
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.reviewState({ loading: false, error: e.message }); }
+  }
+  reviewItem() { const r = this.state.review; return r.items[r.index] || null; }
+  reviewVariant() { const item = this.reviewItem(); return item ? item.variants[this.state.review.variantIndex % item.variants.length] : null; }
+  reviewMove(step) {
+    const r = this.state.review;
+    const index = Math.max(0, Math.min(r.items.length, r.index + step));
+    const item = r.items[index];
+    const chosen = item && item.chosen_variant_id ? item.variants.findIndex(v => v.id === item.chosen_variant_id) : -1;
+    this.reviewState({ index, variantIndex: Math.max(0, chosen), mode: null, shownAt: this.reviewNow() });
+    // Keep a few cards ahead loaded, so reviewing never waits on the network.
+    if (step > 0 && r.items.length - index <= 3 && r.remaining > r.items.filter(i => !i.decided).length) this.loadReview(true);
+  }
+  async reviewDecide(body, decided) {
+    const item = this.reviewItem();
+    if (!item || this.state.review.busy) return;
+    const ms = Math.max(0, this.reviewNow() - this.state.review.shownAt);
+    this.reviewState({ busy: true, error: null });
+    try {
+      const result = await this.api.decideMoment(item.moment_id, { ...body, msOnClip: ms });
+      this.reviewState(x => ({ busy: false, stats: result.stats, remaining: Math.max(0, x.remaining - (item.decided ? 0 : 1)),
+        items: x.items.map(i => i.moment_id === item.moment_id ? { ...i, decided, chosen_variant_id: body.variantId || null } : i) }));
+      this.reviewMove(1);
+    } catch (e) { if (!this.handleAuth(e)) this.reviewState({ busy: false, error: e.message }); }
+  }
+  reviewApprove() { const variant = this.reviewVariant(); if (variant) return this.reviewDecide({ decision: 'approve', variantId: variant.id }, 'approved'); }
+  reviewReject(reason) { return this.reviewDecide({ decision: 'reject', reason }, 'rejected'); }
+  reviewStartEdit() {
+    const variant = this.reviewVariant();
+    if (variant) this.reviewState({ mode: 'edit', edit: { hookText: variant.hook_text, captionPreset: variant.caption_preset } });
+  }
+  async reviewSaveEdit() {
+    const variant = this.reviewVariant(), item = this.reviewItem(), edit = this.state.review.edit;
+    if (!variant || this.state.review.busy) return;
+    const body = {};
+    if (edit.hookText.trim() && edit.hookText.trim() !== variant.hook_text) body.hookText = edit.hookText.trim();
+    if (edit.captionPreset && edit.captionPreset !== variant.caption_preset) body.captionPreset = edit.captionPreset;
+    if (!Object.keys(body).length) return this.reviewState({ mode: null });
+    this.reviewState({ busy: true, error: null });
+    try {
+      await this.api.editVariant(variant.id, { ...body, msOnClip: Math.max(0, this.reviewNow() - this.state.review.shownAt) });
+      this.reviewState(x => ({ busy: false, items: x.items.map(i => i.moment_id === item.moment_id ? { ...i, decided: 'edited' } : i) }));
+      this.notify('Re-rendering with your edit; it comes back to the queue after QA.');
+      this.reviewMove(1);
+    } catch (e) { if (!this.handleAuth(e)) this.reviewState({ busy: false, error: e.message }); }
+  }
+  // Keyboard map; returns true when the key was used (the screen then prevents the default).
+  reviewKey(key) {
+    const r = this.state.review;
+    if (!r.loaded || r.mode === 'edit') { if (key === 'Escape' && r.mode) { this.reviewState({ mode: null }); return true; } return false; }
+    if (r.mode === 'reject') {
+      const codes = Object.keys(r.reasons);
+      const n = Number(key);
+      if (n >= 1 && n <= codes.length) { this.reviewReject(codes[n - 1]); return true; }
+      if (key === 'Escape' || key === 'r' || key === 'R') { this.reviewState({ mode: null }); return true; }
+      return false;
+    }
+    const actions = {
+      j: () => this.reviewMove(1), k: () => this.reviewMove(-1),
+      a: () => this.reviewApprove(), r: () => this.reviewItem() && this.reviewState({ mode: 'reject' }),
+      e: () => this.reviewStartEdit(), v: () => this.reviewState(x => ({ variantIndex: x.variantIndex + 1 })),
+      m: () => this.reviewState(x => ({ muted: !x.muted })),
+    };
+    const action = actions[key.toLowerCase()];
+    if (!action || key.length !== 1) return false;
+    action();
+    return true;
+  }
+
   // ---------- Clip Factory ----------
   factoryState(patch) { this.setState(s => ({ factory: { ...s.factory, ...(typeof patch === 'function' ? patch(s.factory) : patch) } })); }
   async factoryCall(call, after) {
@@ -1540,11 +1629,17 @@ class Component extends DCLogic {
       testSummary: tr.length ? (tr.length - failed) + ' passed · ' + failed + ' failed · ' + tr.length + ' of ' + total + ' run' : total + ' tests against the mock backend and HTTP client. Each test builds its own isolated backend with a fake clock.',
       toast: s.toast,
     };
-    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', factory: 'Clip Factory', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
+    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', factory: 'Clip Factory', review: 'Review', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
     Object.assign(values, {
       publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), selectPublishAccount: (p,id) => this.selectPublishAccount(p,id), publishAccountId: p => this.publishAccount(p)?.id, generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
       story: this.storyView(),
       publishBack: () => (s.result?.fromAutopost ? this.go('autopost') : s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
+      review: s.review, reviewKey: key => this.reviewKey(key), reviewMove: step => this.reviewMove(step), reviewApprove: () => this.reviewApprove(),
+      reviewReject: reason => this.reviewReject(reason), reviewStartReject: () => this.reviewState({ mode: 'reject' }), reviewStartEdit: () => this.reviewStartEdit(),
+      reviewSaveEdit: () => this.reviewSaveEdit(), reviewCancel: () => this.reviewState({ mode: null }), reviewEditField: patch => this.reviewState(x => ({ edit: { ...x.edit, ...patch } })),
+      reviewNextVariant: () => this.reviewState(x => ({ variantIndex: x.variantIndex + 1 })), reviewPickVariant: i => this.reviewState({ variantIndex: i }), reviewToggleMute: () => this.reviewState(x => ({ muted: !x.muted })),
+      reviewFilter: id => { this.reviewState({ campaignId: id, items: [], index: 0 }); setTimeout(() => this.loadReview(), 0); },
+      reviewVideo: url => url && this.mediaUrl(url),
       factory: s.factory, loadFactory: () => this.loadFactory(), editFactoryFolder: patch => this.factoryState(f => ({ folder: { ...f.folder, ...patch } })),
       addWatchFolder: () => this.addWatchFolder(), removeWatchFolder: id => this.removeWatchFolder(id), scanFactory: () => this.scanFactory(),
       openMoments: id => this.openMoments(id), approveMoment: id => this.approveMoment(id), closeMoments: () => this.factoryState({ projectId: null, moments: [] }),

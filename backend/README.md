@@ -444,7 +444,7 @@ For paid clipping campaigns (Content Rewards / Whop, Vyro, Clipping.net). Built 
 
 ## Clip Factory
 
-A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make factory` (with `PROCESSING_MODE=local`); it scans watched folders, transcribes and mines new footage, renders variants and checks them, then waits and repeats. Phases 1–2 of 6 are built: intake and batch generation, and automatic QA.
+A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make factory` (with `PROCESSING_MODE=local`); it scans watched folders, transcribes and mines new footage, renders variants and checks them, then waits and repeats. Phases 1–3 of 6 are built: intake and batch generation, automatic QA, and the review queue.
 
 - **Watched folders** (`/v1/factory/folders`): a local folder under `WATCH_FOLDER_ROOT` (default `~/ClipFactory`; never inside `MEDIA_DIR`), or an S3/DigitalOcean Spaces bucket and prefix (needs `boto3` — `uv sync --extra kms` — and the usual `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`). New MP4, MOV and WebM files are identified by SHA-256, so a file is imported once however it's renamed or copied; S3 objects already seen (key + ETag) aren't downloaded again. Each import goes through the same ffprobe check as uploads, uses processing minutes, becomes the campaign's footage and is queued. One source processes at a time per creator; the rest wait.
 - **Transcribe once.** Transcripts are cached by file content (the existing transcription cache), so a source is never transcribed twice.
@@ -460,6 +460,7 @@ A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make fa
   - *black_silence*: no black opening, ≤ 1 s of black and ≤ 2 s of silence.
 
   A disclosure or legibility failure is re-rendered once automatically (legibility with the default caption style; the failed render and its fingerprint are deleted). Any other failure, or a second one, discards the variant with its reasons. Passed variants go on to review.
+- **Review queue** (`GET /v1/factory/review?campaignId=`): moments with at least one QA-passed cut, best score first, with signed video links and today's pace (decisions, median seconds per clip). `POST /v1/factory/review/{momentId}` approves one cut (`variantId`; the other cuts become `not_chosen`, so only one cut of a moment can be scheduled) or rejects the moment with a quick `reason` (`weak_hook`, `unclear`, `off_brief`, `bad_cut`, `audio`, `visual`, `boring`, `other`). Deciding again replaces the earlier decision. `POST /v1/factory/variants/{id}/edit` changes a cut's hook line or caption style; it is re-rendered, QA'd again, and the moment returns to the queue. Every decision is kept in `review_decisions` with the time the clip was on screen, for the learning loop.
 - `GET /v1/factory` shows folders, footage, clips per stage (including QA passed/discarded) and today's spend; `GET /v1/factory/projects/{id}/moments` lists moments with their variants and QA status.
 - **Hard rules** in tests: no browser automation, anti-detect, proxy or account-farm code (`tests/test_no_engagement.py`), plus the Clipper Mode posting gate.
 

@@ -3812,6 +3812,126 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/review:
+    get:
+      tags:
+      - Clip Factory
+      summary: Review Queue
+      description: Moments with QA-passed variants, best score first, plus today's review pace.
+      operationId: getReviewQueue
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaignId
+        in: query
+        required: false
+        schema:
+          title: Campaignid
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewQueue'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/review/{momentId}:
+    post:
+      tags:
+      - Clip Factory
+      summary: Decide
+      description: 'Approve one variant (the others become not chosen) or reject the moment with a
+
+        reason. Deciding again replaces the earlier decision.'
+      operationId: decideMoment
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: momentId
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Momentid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewDecision'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDecisionResult'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/variants/{id}/edit:
+    post:
+      tags:
+      - Clip Factory
+      summary: Edit Variant
+      description: Change the hook line or caption style; the variant is rendered and checked again.
+      operationId: editVariant
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VariantEdit'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VariantEditResult'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -8584,6 +8704,227 @@ components:
       - render_id
       - created_at
       title: FactoryQAResult
+    ReviewDecision:
+      properties:
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+          title: Decision
+        variantId:
+          title: Variantid
+          type: string
+          maxLength: 40
+          nullable: true
+        reason:
+          title: Reason
+          type: string
+          maxLength: 30
+          nullable: true
+        note:
+          title: Note
+          type: string
+          maxLength: 500
+          nullable: true
+        msOnClip:
+          title: Msonclip
+          type: integer
+          maximum: 3600000.0
+          minimum: 0.0
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - decision
+      title: ReviewDecision
+    ReviewDecisionResult:
+      properties:
+        moment_id:
+          type: string
+          title: Moment Id
+        review_status:
+          title: Review Status
+          type: string
+          nullable: true
+        stats:
+          $ref: '#/components/schemas/ReviewStats'
+      type: object
+      required:
+      - moment_id
+      - review_status
+      - stats
+      title: ReviewDecisionResult
+    ReviewItem:
+      properties:
+        moment_id:
+          type: string
+          title: Moment Id
+        campaign_id:
+          type: string
+          title: Campaign Id
+        campaign_name:
+          type: string
+          title: Campaign Name
+        project_id:
+          type: string
+          title: Project Id
+        hook:
+          type: string
+          title: Hook
+        score:
+          type: number
+          title: Score
+        scores:
+          additionalProperties: true
+          type: object
+          title: Scores
+        reason:
+          type: string
+          title: Reason
+        review_status:
+          title: Review Status
+          type: string
+          nullable: true
+        chosen_variant_id:
+          title: Chosen Variant Id
+          type: string
+          nullable: true
+        variants:
+          items:
+            $ref: '#/components/schemas/ReviewVariant'
+          type: array
+          title: Variants
+      type: object
+      required:
+      - moment_id
+      - campaign_id
+      - campaign_name
+      - project_id
+      - hook
+      - score
+      - scores
+      - reason
+      - review_status
+      - chosen_variant_id
+      - variants
+      title: ReviewItem
+    ReviewQueue:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ReviewItem'
+          type: array
+          title: Items
+        remaining:
+          type: integer
+          title: Remaining
+        reasons:
+          additionalProperties:
+            type: string
+          type: object
+          title: Reasons
+        presets:
+          items:
+            type: string
+          type: array
+          title: Presets
+        stats:
+          $ref: '#/components/schemas/ReviewStats'
+      type: object
+      required:
+      - items
+      - remaining
+      - reasons
+      - presets
+      - stats
+      title: ReviewQueue
+    ReviewStats:
+      properties:
+        decided_today:
+          type: integer
+          title: Decided Today
+        approved_today:
+          type: integer
+          title: Approved Today
+        rejected_today:
+          type: integer
+          title: Rejected Today
+        median_seconds_per_clip:
+          title: Median Seconds Per Clip
+          type: number
+          nullable: true
+      type: object
+      required:
+      - decided_today
+      - approved_today
+      - rejected_today
+      - median_seconds_per_clip
+      title: ReviewStats
+    ReviewVariant:
+      properties:
+        id:
+          type: string
+          title: Id
+        number:
+          type: integer
+          title: Number
+        hook_text:
+          type: string
+          title: Hook Text
+        caption_preset:
+          type: string
+          title: Caption Preset
+        duration:
+          type: number
+          title: Duration
+        url:
+          type: string
+          title: Url
+      type: object
+      required:
+      - id
+      - number
+      - hook_text
+      - caption_preset
+      - duration
+      - url
+      title: ReviewVariant
+    VariantEdit:
+      properties:
+        hookText:
+          title: Hooktext
+          type: string
+          maxLength: 60
+          minLength: 1
+          nullable: true
+        captionPreset:
+          title: Captionpreset
+          type: string
+          maxLength: 40
+          nullable: true
+        msOnClip:
+          title: Msonclip
+          type: integer
+          maximum: 3600000.0
+          minimum: 0.0
+          nullable: true
+      additionalProperties: false
+      type: object
+      title: VariantEdit
+    VariantEditResult:
+      properties:
+        variant_id:
+          type: string
+          title: Variant Id
+        status:
+          type: string
+          title: Status
+      type: object
+      required:
+      - variant_id
+      - status
+      title: VariantEditResult
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

@@ -2274,3 +2274,31 @@ details[open] > summary {
 .clip-confirm .btn {
   margin-top: 0;
 }
+
+/* Review queue: a large vertical player beside the decision panel. */
+.review-layout {
+  display: grid;
+  grid-template-columns: auto minmax(260px, 360px);
+  gap: 24px;
+  align-items: start;
+}
+.review-player video {
+  display: block;
+  height: min(76vh, 900px);
+  aspect-ratio: 9 / 16;
+  background: #000;
+  border-radius: 12px;
+}
+.review-side h2 {
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .review-layout {
+    grid-template-columns: 1fr;
+  }
+  .review-player video {
+    height: auto;
+    width: 100%;
+    max-height: 70vh;
+  }
+}

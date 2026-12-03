@@ -2,6 +2,13 @@
 
 from fastapi import APIRouter, Request
 
+from ..factory.review import (
+    ReviewDecision,
+    ReviewDecisionResult,
+    ReviewQueue,
+    VariantEdit,
+    VariantEditResult,
+)
 from ..factory.service import (
     FactoryFolderRequest,
     FactoryMomentView,
@@ -57,3 +64,25 @@ def approve(id: str, request: Request, user: SocialUser):
 def variant_qa(id: str, request: Request, user: SocialUser):
     """Every automatic QA check run on a variant's renders, with its reason."""
     return qa_results(request.app.state.factory, user, id)
+
+
+# ---------- review queue ----------
+
+
+@router.get("/review", response_model=ReviewQueue, operation_id="getReviewQueue")
+def review_queue(request: Request, user: SocialUser, campaignId: str | None = None):
+    """Moments with QA-passed variants, best score first, plus today's review pace."""
+    return request.app.state.review.queue(user, campaignId)
+
+
+@router.post("/review/{momentId}", response_model=ReviewDecisionResult, operation_id="decideMoment")
+def decide(momentId: str, body: ReviewDecision, request: Request, user: SocialUser):
+    """Approve one variant (the others become not chosen) or reject the moment with a
+    reason. Deciding again replaces the earlier decision."""
+    return request.app.state.review.decide(user, momentId, body)
+
+
+@router.post("/variants/{id}/edit", response_model=VariantEditResult, operation_id="editVariant")
+def edit_variant(id: str, body: VariantEdit, request: Request, user: SocialUser):
+    """Change the hook line or caption style; the variant is rendered and checked again."""
+    return request.app.state.review.edit(user, id, body)
