@@ -533,9 +533,10 @@ test('campaign briefs become an editable draft that is saved only on Save campai
 
 test('campaign footage renders with the disclosure flag and is checked before posting', async t => {
   const renders = [], checks = [];
-  const campaign = { id: 'cmp_1', name: 'Acme', sources: ['prj_1'], disclosure_placement: 'on_screen', disclosure_text: '#ad', disclosure_seconds: 3 };
+  const campaign = { id: 'cmp_1', name: 'Acme', sources: ['prj_1'], accounts: [{ id: 'cacct_1', platform: 'tiktok', handle: '@me', api: false }], disclosure_placement: 'on_screen', disclosure_text: '#ad', disclosure_seconds: 3 };
   const api = {
     me: async () => session, listProjects: async () => [], listCampaigns: async () => [campaign], getProjectDownloads: async () => [],
+    listCampaignPosts: async () => [], listSocialAccounts: async () => socialAccounts,
     renderClip: async (id, body) => { renders.push(body); throw new S.ApiError('COMPLIANCE_FAILED', 'Breaks the brief', 422); },
     checkCampaignClip: async (id, body) => { checks.push(body); return { ok: true, campaignId: id, stage: body.renderId ? 'post' : 'render', rules: [] }; },
   };
@@ -555,10 +556,50 @@ test('campaign footage renders with the disclosure flag and is checked before po
   await page.renderClip('clp_1');
   assert.equal('burnDisclosure' in renders[1], false);
   await page.openCampaign('cmp_1');
-  page.setCheckInput('rnd_1', { platform: 'tiktok', caption: 'Watch #ad' });
   await page.checkRender('rnd_1');
-  assert.equal(JSON.stringify(checks[1]), JSON.stringify({ renderId: 'rnd_1', platform: 'tiktok', caption: 'Watch #ad' }));
+  assert.equal(page.state.campaigns.error, 'Choose the account that will post this clip.');
+  page.setCheckInput('rnd_1', { accountId: 'cacct_1', caption: 'Watch #ad' });
+  await page.checkRender('rnd_1');
+  assert.equal(JSON.stringify(checks[1]), JSON.stringify({ renderId: 'rnd_1', platform: 'tiktok', caption: 'Watch #ad', campaignAccountId: 'cacct_1' }));
   assert.equal(page.state.campaigns.checks.rnd_1.stage, 'post');
+});
+
+test('manual posting exports a caption, then logs the live link', async t => {
+  const calls = [];
+  const campaign = { id: 'cmp_1', name: 'Acme', sources: [], accounts: [{ id: 'cacct_1', platform: 'tiktok', handle: '@me', api: false }] };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [campaign], getProjectDownloads: async () => [],
+    listSocialAccounts: async () => socialAccounts,
+    listCampaignPosts: async () => calls.some(c => c[0] === 'post') ? [{ id: 'cpost_1', live_url: 'https://www.tiktok.com/@me/video/1' }] : [],
+    exportCampaignClip: async (id, body) => { calls.push(['export', body]); return { filename: 'clip.mp4', downloadUrl: '/v1/rendered/rnd_1?download=true', caption: '#ad Watch this #acme', check: { ok: true, campaignId: id, stage: 'post', rules: [] } }; },
+    recordCampaignPost: async (id, body) => { calls.push(['post', body]); return { id: 'cpost_1' }; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  await page.loadCampaigns();
+  await page.openCampaign('cmp_1');
+  page.setCheckInput('rnd_1', { accountId: 'cacct_1' });
+  await page.exportForManualPost('rnd_1');
+  assert.equal(page.state.campaigns.inputs.rnd_1.caption, '#ad Watch this #acme');  // ready to copy
+  assert.ok(page.state.campaigns.exports.rnd_1.downloadUrl.startsWith('http'));
+  page.setCheckInput('rnd_1', { liveUrl: '  https://www.tiktok.com/@me/video/1 ' });
+  await page.recordManualPost('rnd_1');
+  assert.equal(JSON.stringify(calls[1][1]), JSON.stringify({ renderId: 'rnd_1', campaignAccountId: 'cacct_1', caption: '#ad Watch this #acme', liveUrl: 'https://www.tiktok.com/@me/video/1' }));
+  assert.equal(page.state.campaigns.posts.length, 1);
+  assert.equal(page.state.campaigns.inputs.rnd_1.liveUrl, '');
+});
+
+test('publishing uses the chosen account when a platform has several', async t => {
+  const calls = [];
+  const two = { ...socialAccounts, accounts: [...socialAccounts.accounts, { id: 'acct-tiktok-2', platform: 'tiktok', account_name: 'Backup', status: 'connected' }] };
+  const page = await publishingPage(t, { listSocialAccounts: async () => two, publishRender: async (id, body) => { calls.push(body); throw new S.ApiError('NETWORK_ERROR'); } });
+  assert.equal(page.publishAccount('tiktok').id, 'acct-tiktok');  // the first by default
+  page.selectPublishAccount('tiktok', 'acct-tiktok-2');
+  page.selectPublishPlatform('tiktok', true);
+  page.editPublishSetting('tiktok', 'privacy', 'SELF_ONLY'); page.editPublishSetting('tiktok', 'consent', true);
+  await page.publishEverywhere();
+  assert.equal(calls[0].targets[0].social_account_id, 'acct-tiktok-2');
 });
 
 test('the usage page shows this month\'s AI actions and tokens', async t => {

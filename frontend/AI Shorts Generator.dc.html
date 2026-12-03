@@ -38,7 +38,7 @@ const parseAvoid = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 // Social platforms in display order (matches the backend's PLATFORMS).
 const PLATFORMS = ['youtube', 'tiktok', 'x', 'instagram'];
 // Clipper Mode: campaigns, their brief draft and compliance checks.
-const CAMPAIGNS_EMPTY = () => ({ list: [], loaded: false, loading: false, error: null, busy: false, currentId: null, form: null, brief: '', extraction: null, renders: {}, checks: {}, inputs: {} });
+const CAMPAIGNS_EMPTY = () => ({ list: [], loaded: false, loading: false, error: null, busy: false, currentId: null, form: null, brief: '', extraction: null, renders: {}, checks: {}, inputs: {}, exports: {}, posts: [] });
 const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', cpm: null, max_payout_per_clip: null, min_views: null, allowed_platforms: [], required_text: [], required_hashtags: [], required_mentions: [], required_links: [], disclosure_text: '', disclosure_placement: 'none', disclosure_seconds: 3, banned_styles: '', min_seconds: null, max_seconds: null, pre_approval: false, repost_limit: 1, status: 'draft', notes: '', brief: null });
 // Auto-posting queue: the empty state, also used on sign-out.
 const AUTOPOST_EMPTY = () => ({ loading: false, error: null, busy: false, data: null, form: null, selected: {}, approved: false, creator: null });
@@ -286,12 +286,21 @@ class Component extends DCLogic {
       this.socialPopupTimer = setInterval(() => { if (popup.closed) { clearInterval(this.socialPopupTimer); this.socialPopup = null; this.setState(s => ({social: {...s.social, busy: false}})); this.loadSocialAccounts(); } }, 1000);
     } catch(e) { popup.close(); this.socialPopup = null; if (!this.handleAuth(e)) this.setState(s => ({social: {...s.social, busy: false, error: e.message}})); }
   }
-  async disconnectSocial(platform) {
+  async disconnectSocial(platform, accountId = null) {
     if (this.state.social.busy) return;
     this.setState(s => ({social: {...s.social, busy: true, error: null}}));
-    try { await this.api.disconnectSocialAccount(platform); await this.loadSocialAccounts(); }
+    try { await this.api.disconnectSocialAccount(platform, undefined, accountId ? { query: { accountId } } : {}); await this.loadSocialAccounts(); }
     catch(e) { if (!this.handleAuth(e)) this.setState(s => ({social: {...s.social, error: e.message}})); }
     finally { this.setState(s => ({social: {...s.social, busy: false}})); }
+  }
+  async labelSocial(platform, accountId, label) {
+    try { const saved = await this.api.labelSocialAccount(platform, accountId, { label: label.trim() || null }); this.setState(s => ({ social: { ...s.social, accounts: s.social.accounts.map(a => a.id === saved.id ? saved : a) } })); }
+    catch (e) { if (!this.handleAuth(e)) this.setState(s => ({ social: { ...s.social, error: e.message } })); }
+  }
+  // Which connected account posts for each platform (several accounts may be connected).
+  publishAccount(platform) {
+    const accounts = this.state.social.accounts.filter(a => a.platform === platform);
+    return accounts.find(a => a.id === this.state.publishing.accountChoice?.[platform]) || accounts[0];
   }
   renderId(result = this.state.result) {
     return result?.id || /\/rendered\/(rnd_[a-f0-9]+)/.exec(result?.url || '')?.[1];
@@ -335,6 +344,9 @@ class Component extends DCLogic {
   editPublishSetting(platform, field, value) {
     this.setState(s => ({publishing:{...s.publishing,settings:{...s.publishing.settings,[platform]:{...s.publishing.settings[platform],[field]:value}}}})); this.publishKey=null;
   }
+  selectPublishAccount(platform, accountId) {
+    this.setState(s=>({publishing:{...s.publishing,accountChoice:{...(s.publishing.accountChoice||{}),[platform]:accountId}}})); this.publishKey=null;
+  }
   selectPublishPlatform(platform, value) {
     this.setState(s=>({publishing:{...s.publishing,selected:{...s.publishing.selected,[platform]:value}}})); this.publishKey=null;
   }
@@ -361,7 +373,7 @@ class Component extends DCLogic {
     const state=this.state.publishing;
     if(state.busy || state.loading) return;
     const id=this.renderId(), version=this.publishVersion;
-    const targets=Object.keys(state.selected).filter(p=>state.selected[p]&&!state.history.some(b=>b.jobs.some(j=>j.platform===p))).map(platform=>({platform,social_account_id:this.state.social.accounts.find(a=>a.platform===platform)?.id,[platform]:{...state.copy[platform],...(state.settings[platform]||{})}}));
+    const targets=Object.keys(state.selected).filter(p=>state.selected[p]&&!state.history.some(b=>b.jobs.some(j=>j.platform===p))).map(platform=>({platform,social_account_id:this.publishAccount(platform)?.id,[platform]:{...state.copy[platform],...(state.settings[platform]||{})}}));
     if(!targets.length) return;
     const when=state.when||{mode:'now'};
     let scheduled_at=null;
@@ -479,7 +491,7 @@ class Component extends DCLogic {
     this.campaignState({ currentId: id, checks: {}, error: null });
     this.setState({ route: 'campaign' });
     const campaign = this.state.campaigns.list.find(c => c.id === id);
-    if (campaign) await this.loadCampaignRenders(campaign);
+    if (campaign) await Promise.all([this.loadCampaignRenders(campaign), this.loadCampaignPosts(), this.state.social.accounts.length ? null : this.loadSocialAccounts()]);
   }
   async loadCampaignRenders(campaign) {
     const entries = await Promise.all(campaign.sources.map(async (projectId) => {
@@ -499,12 +511,48 @@ class Component extends DCLogic {
     const id = this.state.campaigns.currentId;
     return this.campaignAction(() => this.api.removeCampaignSource(id, projectId), (saved) => this.campaignState(c => ({ list: c.list.map(x => x.id === saved.id ? saved : x) })));
   }
-  setCheckInput(renderId, patch) { this.campaignState(c => ({ inputs: { ...c.inputs, [renderId]: { platform: '', caption: '', ...c.inputs[renderId], ...patch } } })); }
+  setCheckInput(renderId, patch) { this.campaignState(c => ({ inputs: { ...c.inputs, [renderId]: { accountId: '', caption: '', liveUrl: '', ...c.inputs[renderId], ...patch } } })); }
+  currentCampaign() { return this.state.campaigns.list.find(c => c.id === this.state.campaigns.currentId); }
+  replaceCampaign(saved) { this.campaignState(c => ({ list: c.list.map(x => x.id === saved.id ? saved : x) })); }
   checkRender(renderId) {
     const id = this.state.campaigns.currentId;
     const input = this.state.campaigns.inputs[renderId] || {};
-    return this.campaignAction(() => this.api.checkCampaignClip(id, { renderId, platform: input.platform || null, caption: input.caption || '' }),
+    const account = this.currentCampaign()?.accounts.find(a => a.id === input.accountId);
+    if (!account) return this.campaignState({ error: 'Choose the account that will post this clip.' });
+    return this.campaignAction(() => this.api.checkCampaignClip(id, { renderId, platform: account.platform, caption: input.caption || '', campaignAccountId: account.id }),
       (result) => this.campaignState(c => ({ checks: { ...c.checks, [renderId]: result } })));
+  }
+  addCampaignAccount(body) {
+    const id = this.state.campaigns.currentId;
+    return this.campaignAction(() => this.api.addCampaignAccount(id, body), (saved) => this.replaceCampaign(saved));
+  }
+  removeCampaignAccount(accountId) {
+    const id = this.state.campaigns.currentId;
+    return this.campaignAction(() => this.api.removeCampaignAccount(id, accountId), (saved) => this.replaceCampaign(saved));
+  }
+  // Manual posting: the MP4 and a caption completed with the brief's required elements.
+  exportForManualPost(renderId) {
+    const id = this.state.campaigns.currentId;
+    const input = this.state.campaigns.inputs[renderId] || {};
+    if (!input.accountId) return this.campaignState({ error: 'Choose the account that will post this clip.' });
+    return this.campaignAction(() => this.api.exportCampaignClip(id, { renderId, campaignAccountId: input.accountId }), (result) => {
+      this.setCheckInput(renderId, { caption: result.caption });
+      this.campaignState(c => ({ checks: { ...c.checks, [renderId]: result.check }, exports: { ...(c.exports || {}), [renderId]: { ...result, downloadUrl: this.mediaUrl(result.downloadUrl) } } }));
+    });
+  }
+  recordManualPost(renderId) {
+    const id = this.state.campaigns.currentId;
+    const input = this.state.campaigns.inputs[renderId] || {};
+    return this.campaignAction(() => this.api.recordCampaignPost(id, { renderId, campaignAccountId: input.accountId, caption: input.caption, liveUrl: input.liveUrl.trim() }), async () => {
+      this.setCheckInput(renderId, { liveUrl: '' });
+      await this.loadCampaignPosts();
+      this.notify('Post logged.');
+    });
+  }
+  async loadCampaignPosts() {
+    const id = this.state.campaigns.currentId;
+    try { const posts = await this.api.listCampaignPosts(id); if (this.state.campaigns.currentId === id) this.campaignState({ posts }); }
+    catch (e) { if (!this.handleAuth(e)) this.campaignState({ error: e.message }); }
   }
   // Editor: the pre-render check for campaign footage.
   async checkClipBeforeRender(clipId, burnDisclosure = this.state.burnDisclosure) {
@@ -1464,14 +1512,15 @@ class Component extends DCLogic {
     };
     const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
     Object.assign(values, {
-      publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
+      publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), selectPublishAccount: (p,id) => this.selectPublishAccount(p,id), publishAccountId: p => this.publishAccount(p)?.id, generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
       story: this.storyView(),
       publishBack: () => (s.result?.fromAutopost ? this.go('autopost') : s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
       campaignProjects: s.projects.filter(p => p.sourceType === 'upload' && p.status !== 'deleted').map(p => ({ id: p.id, name: p.name })),
       campaigns: s.campaigns, loadCampaigns: () => this.loadCampaigns(), newCampaign: () => this.newCampaign(), editCampaign: c => this.editCampaign(c),
       editCampaignForm: patch => this.editCampaignForm(patch), setCampaignBrief: brief => this.campaignState({ brief }), extractBrief: () => this.extractBrief(), saveCampaign: () => this.saveCampaign(),
       deleteCampaign: id => this.deleteCampaign(id), openCampaign: id => this.openCampaign(id), addCampaignSource: id => this.addCampaignSource(id), removeCampaignSource: id => this.removeCampaignSource(id),
-      setCheckInput: (id, patch) => this.setCheckInput(id, patch), checkRender: id => this.checkRender(id),
+      setCheckInput: (id, patch) => this.setCheckInput(id, patch), checkRender: id => this.checkRender(id), addCampaignAccount: body => this.addCampaignAccount(body), removeCampaignAccount: id => this.removeCampaignAccount(id),
+      exportForManualPost: id => this.exportForManualPost(id), recordManualPost: id => this.recordManualPost(id),
       editorCampaign: this.campaignForProject(s.projectId), burnDisclosure: s.burnDisclosure, setBurnDisclosure: on => this.setBurnDisclosure(on), campaignCheck: s.campaignCheck,
       checkClipBeforeRender: () => this.checkClipBeforeRender(s.previewId),
       autopost: s.autopost, loadAutopost: () => this.loadAutopost(), editAutopost: patch => this.editAutopost(patch), saveAutopostSettings: () => this.saveAutopostSettings(),
@@ -1480,7 +1529,7 @@ class Component extends DCLogic {
       approveAutopost: on => this.setState(t => ({ autopost: { ...t.autopost, approved: on } })), queueAutopost: () => this.queueAutopost(),
       removeAutopost: item => this.removeAutopost(item), retryAutopost: item => this.retryAutopost(item),
       editAutopostCopy: item => this.openPublish({ id: item.render_id, url: item.url ? this.mediaUrl(item.url) : null, fromAutopost: true }), mediaUrl: url => url && this.mediaUrl(url),
-      social: s.social, loadSocialAccounts: () => this.loadSocialAccounts(), connectSocial: platform => this.connectSocial(platform), disconnectSocial: platform => this.disconnectSocial(platform),
+      social: s.social, loadSocialAccounts: () => this.loadSocialAccounts(), connectSocial: platform => this.connectSocial(platform), disconnectSocial: (platform, accountId) => this.disconnectSocial(platform, accountId), labelSocial: (p, id, label) => this.labelSocial(p, id, label),
       bootError: s.bootError, restoreSession: () => this.restoreSession(), showLogin: () => this.resetSession(),
       route: s.route, pageLabel: labels[s.route], theme: s.theme, email: me?.user.email || '',
       initials: (me?.user.displayName || '').split(' ').map(part => part[0]).slice(0, 2).join(''),

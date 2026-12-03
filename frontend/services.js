@@ -127,6 +127,12 @@
     ['addCampaignSource', 'POST', '/v1/campaigns/{id}/sources'],
     ['removeCampaignSource', 'DELETE', '/v1/campaigns/{id}/sources/{projectId}'],
     ['checkCampaignClip', 'POST', '/v1/campaigns/{id}/check'],
+    ['addCampaignAccount', 'POST', '/v1/campaigns/{id}/accounts'],
+    ['removeCampaignAccount', 'DELETE', '/v1/campaigns/{id}/accounts/{accountId}'],
+    ['exportCampaignClip', 'POST', '/v1/campaigns/{id}/manual-export'],
+    ['listCampaignPosts', 'GET', '/v1/campaigns/{id}/posts'],
+    ['recordCampaignPost', 'POST', '/v1/campaigns/{id}/posts'],
+    ['labelSocialAccount', 'PATCH', '/v1/social-accounts/{platform}/{accountId}'],
     ['saveAutopostSettings', 'PUT', '/v1/autopost/settings'],
     ['queueAutopost', 'POST', '/v1/autopost/items'],
     ['removeAutopostItem', 'DELETE', '/v1/autopost/items/{id}'],
@@ -963,7 +969,7 @@
       return { clip: clone(view), captions: null };
     });
 
-    for (const method of ['getSocialCopy','generateSocialCopy','regenerateSocialCopy','saveSocialCopy','getTikTokCreatorInfo','publishRender','getPublishBatch','retryPublishJob','reschedulePublishBatch','cancelPublishBatch','getPublishingHistory','getAutopost','saveAutopostSettings','queueAutopost','removeAutopostItem','retryAutopostItem']) api[method] = () => op(() => { requireUser(); throw new ApiError('SOCIAL_UNAVAILABLE', 'Social publishing needs a configured backend.', 503); });
+    for (const method of ['getSocialCopy','generateSocialCopy','regenerateSocialCopy','saveSocialCopy','getTikTokCreatorInfo','publishRender','getPublishBatch','retryPublishJob','reschedulePublishBatch','cancelPublishBatch','getPublishingHistory','getAutopost','saveAutopostSettings','queueAutopost','removeAutopostItem','retryAutopostItem','labelSocialAccount']) api[method] = () => op(() => { requireUser(); throw new ApiError('SOCIAL_UNAVAILABLE', 'Social publishing needs a configured backend.', 503); });
 
     // Clipper Mode needs the real backend; the mock lists no campaigns.
     for (const method of API_METHODS.filter(m => /Campaign/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('CAMPAIGNS_UNAVAILABLE', 'Campaigns need the real backend.', 503); });

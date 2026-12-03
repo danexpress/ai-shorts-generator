@@ -329,46 +329,183 @@
             ),
           ),
       ),
+      h(CampaignAccounts, { v, campaign }),
       h(
         "section",
         { className: "panel pad stack" },
-        h("h2", null, "Check renders before posting"),
-        h("p", { className: "small muted" }, "Pick the platform and paste the exact caption you'll post. Every rule is checked; failures say what to fix."),
-        campaign.sources.every((id) => !(c.renders[id] || []).length) && h("p", { className: "muted" }, "No renders yet. Open a source video, preview a clip and render it."),
+        h("h2", null, "Post renders"),
+        h(
+          "p",
+          { className: "small muted" },
+          "Choose the account, check the caption against the brief, then publish from Review & publish (connected accounts) or post by hand and log the live link. Every post is checked for brief rules, duplicates and the repost limit.",
+        ),
+        campaign.sources.every((id) => !(c.renders[id] || []).length) &&
+          h("p", { className: "muted" }, "No renders yet. Open a source video, preview a clip and render it."),
         campaign.sources.flatMap((id) =>
-          (c.renders[id] || []).map((r) => {
-            const inputValues = c.inputs[r.renderId] || { platform: "", caption: "" };
-            return h(
-              "div",
-              { key: r.renderId, className: "panel pad stack" },
-              h("strong", null, r.filename),
-              h(
-                "div",
-                { className: "row wrap" },
-                h(
-                  "select",
-                  { value: inputValues.platform, "aria-label": "Platform", onChange: (e) => v.setCheckInput(r.renderId, { platform: e.target.value }) },
-                  h("option", { value: "" }, "Platform…"),
-                  Object.entries(PLATFORMS).map(([p, name]) => h("option", { key: p, value: p }, name)),
-                ),
-                h("button", { className: "btn sm", disabled: c.busy, onClick: () => v.checkRender(r.renderId) }, "Check against brief"),
-              ),
-              h("textarea", {
-                rows: 3,
-                value: inputValues.caption,
-                placeholder: "The caption you will post",
-                "aria-label": "Caption to check",
-                onChange: (e) => v.setCheckInput(r.renderId, { caption: e.target.value }),
-              }),
-              h(Rules, { result: c.checks[r.renderId] }),
-            );
-          }),
+          (c.renders[id] || []).map((r) => h(RenderPosting, { key: r.renderId, v, campaign, render: r })),
         ),
       ),
+      h(CampaignPosts, { v, campaign }),
       h(
         "div",
         { className: "row" },
         h("button", { className: "btn ghost danger", disabled: c.busy, onClick: () => root.confirm?.("Delete this campaign? Its footage stays in Projects.") !== false && v.deleteCampaign(campaign.id) }, "Delete campaign"),
+      ),
+    );
+  }
+
+
+  function CampaignAccounts({ v, campaign }) {
+    const c = v.campaigns,
+      connected = (v.social?.accounts || []).filter(
+        (a) => !campaign.accounts.some((m) => m.social_account_id === a.id),
+      );
+    const [handle, setHandle] = root.React.useState({ platform: "tiktok", text: "" });
+    return h(
+      "section",
+      { className: "panel pad stack" },
+      h("h2", null, "Accounts"),
+      h(
+        "p",
+        { className: "small muted" },
+        "Accounts that post for this campaign. Connected accounts can publish through the app; a handle is an account you post from by hand.",
+      ),
+      !campaign.accounts.length && h("p", { className: "muted" }, "No accounts yet."),
+      campaign.accounts.map((a) =>
+        h(
+          "div",
+          { key: a.id, className: "row between" },
+          h("span", null, `${PLATFORMS[a.platform]} · ${a.handle}`, h("span", { className: "badge small" }, a.api ? " API" : " manual")),
+          h("button", { className: "btn sm ghost", disabled: c.busy, onClick: () => v.removeCampaignAccount(a.id) }, "Remove"),
+        ),
+      ),
+      connected.length > 0 &&
+        h(
+          "label",
+          { className: "field" },
+          h("span", { className: "field-label" }, "Add a connected account"),
+          h(
+            "select",
+            {
+              value: "",
+              disabled: c.busy,
+              onChange: (e) => {
+                const a = connected.find((x) => x.id === e.target.value);
+                if (a) v.addCampaignAccount({ platform: a.platform, socialAccountId: a.id });
+              },
+            },
+            h("option", { value: "" }, "Choose…"),
+            connected.map((a) => h("option", { key: a.id, value: a.id }, `${PLATFORMS[a.platform]} · ${a.label || a.account_name}`)),
+          ),
+        ),
+      h(
+        "div",
+        { className: "row wrap" },
+        h(
+          "select",
+          { value: handle.platform, "aria-label": "Platform", onChange: (e) => setHandle({ ...handle, platform: e.target.value }) },
+          Object.entries(PLATFORMS).map(([p, name]) => h("option", { key: p, value: p }, name)),
+        ),
+        h("input", {
+          value: handle.text,
+          placeholder: "@handle you post from",
+          "aria-label": "Handle",
+          onChange: (e) => setHandle({ ...handle, text: e.target.value }),
+        }),
+        h(
+          "button",
+          {
+            className: "btn sm",
+            disabled: c.busy || !handle.text.trim(),
+            onClick: () => {
+              v.addCampaignAccount({ platform: handle.platform, handle: handle.text.trim() });
+              setHandle({ ...handle, text: "" });
+            },
+          },
+          "Add handle",
+        ),
+      ),
+    );
+  }
+
+  function RenderPosting({ v, campaign, render }) {
+    const c = v.campaigns,
+      input = c.inputs[render.renderId] || { accountId: "", caption: "", liveUrl: "" },
+      exported = c.exports?.[render.renderId],
+      account = campaign.accounts.find((a) => a.id === input.accountId);
+    return h(
+      "div",
+      { className: "panel pad stack" },
+      h("strong", null, render.filename),
+      h(
+        "div",
+        { className: "row wrap" },
+        h(
+          "select",
+          { value: input.accountId, "aria-label": "Account", onChange: (e) => v.setCheckInput(render.renderId, { accountId: e.target.value }) },
+          h("option", { value: "" }, campaign.accounts.length ? "Account…" : "Add an account first"),
+          campaign.accounts.map((a) => h("option", { key: a.id, value: a.id }, `${PLATFORMS[a.platform]} · ${a.handle}`)),
+        ),
+        h("button", { className: "btn sm", disabled: c.busy || !account, onClick: () => v.checkRender(render.renderId) }, "Check against brief"),
+        h("button", { className: "btn sm", disabled: c.busy || !account, onClick: () => v.exportForManualPost(render.renderId) }, "Prepare manual post"),
+      ),
+      h("textarea", {
+        rows: 3,
+        value: input.caption,
+        placeholder: "The caption you will post",
+        "aria-label": "Caption",
+        onChange: (e) => v.setCheckInput(render.renderId, { caption: e.target.value }),
+      }),
+      h(Rules, { result: c.checks[render.renderId] }),
+      exported &&
+        h(
+          "div",
+          { className: "stack" },
+          h(
+            "div",
+            { className: "row wrap" },
+            h("a", { className: "btn sm", href: exported.downloadUrl, download: exported.filename }, "Download MP4"),
+            h("button", { className: "btn sm", onClick: () => root.navigator?.clipboard?.writeText(input.caption) }, "Copy caption"),
+          ),
+          h(
+            "div",
+            { className: "row wrap" },
+            h("input", {
+              type: "url",
+              value: input.liveUrl,
+              placeholder: `Live ${account ? PLATFORMS[account.platform] : ""} link after you post`,
+              "aria-label": "Live post link",
+              onChange: (e) => v.setCheckInput(render.renderId, { liveUrl: e.target.value }),
+            }),
+            h(
+              "button",
+              { className: "btn sm primary", disabled: c.busy || !input.liveUrl.trim() || !input.caption.trim(), onClick: () => v.recordManualPost(render.renderId) },
+              "Log post",
+            ),
+          ),
+        ),
+    );
+  }
+
+  function CampaignPosts({ v }) {
+    const posts = v.campaigns.posts || [];
+    return h(
+      "section",
+      { className: "panel pad stack" },
+      h("h2", null, "Posts"),
+      !posts.length && h("p", { className: "muted" }, "Nothing posted for this campaign yet."),
+      posts.map((p) =>
+        h(
+          "div",
+          { key: p.id, className: "row between" },
+          h(
+            "span",
+            null,
+            `${PLATFORMS[p.platform]} · ${p.handle || "removed account"} · ${new Date(p.created_at).toLocaleDateString()}`,
+            h("span", { className: "badge small" }, ` ${p.method === "api" ? "API" : "manual"} · ${p.status}`),
+          ),
+          p.live_url && h("a", { href: p.live_url, target: "_blank", rel: "noopener noreferrer" }, "View post"),
+        ),
       ),
     );
   }

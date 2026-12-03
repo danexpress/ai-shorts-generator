@@ -15,7 +15,7 @@
         h(
           "p",
           { className: "muted" },
-          "Connect the accounts where you want to share your Shorts.",
+          "Connect the accounts where you want to share your Shorts. You can connect several accounts per platform.",
         ),
       ),
       h(
@@ -25,11 +25,7 @@
       ),
       h(
         "button",
-        {
-          className: "btn",
-          disabled: s.loading || s.busy,
-          onClick: v.loadSocialAccounts,
-        },
+        { className: "btn", disabled: s.loading || s.busy, onClick: v.loadSocialAccounts },
         "Refresh connections",
       ),
       s.error &&
@@ -37,72 +33,60 @@
           "div",
           { className: "error-box", role: "alert" },
           s.error,
-          h(
-            "button",
-            { className: "btn", onClick: v.loadSocialAccounts },
-            "Try again",
-          ),
+          h("button", { className: "btn", onClick: v.loadSocialAccounts }, "Try again"),
         ),
       s.loading && h("p", { role: "status" }, "Loading connections…"),
       (s.platforms || []).map((p) => {
-        const a = (s.accounts || []).find((a) => a.platform === p.platform);
+        const accounts = (s.accounts || []).filter((a) => a.platform === p.platform);
         return h(
           "section",
           { className: "panel pad stack", key: p.platform },
-          h(
-            "div",
-            { className: "row between" },
-            h("h2", null, names[p.platform]),
-            a &&
-              h(
-                "span",
-                { className: "badge" },
-                a.status === "connected" ? "Connected" : "Reconnect required",
-              ),
-          ),
-          a &&
+          h("h2", null, names[p.platform]),
+          accounts.map((a) =>
             h(
               "div",
-              { className: "row" },
-              a.avatar_url &&
-                h("img", {
-                  src: a.avatar_url,
-                  alt: "",
-                  className: "avatar",
-                  referrerPolicy: "no-referrer",
-                }),
+              { key: a.id, className: "stack social-account" },
               h(
                 "div",
-                null,
-                h("strong", null, a.account_name),
-                a.username && h("p", { className: "small muted" }, a.username),
+                { className: "row between" },
+                h(
+                  "div",
+                  { className: "row" },
+                  a.avatar_url &&
+                    h("img", { src: a.avatar_url, alt: "", className: "avatar", referrerPolicy: "no-referrer" }),
+                  h(
+                    "div",
+                    null,
+                    h("strong", null, a.label || a.account_name),
+                    h("p", { className: "small muted" }, [a.label ? a.account_name : null, a.username].filter(Boolean).join(" · ")),
+                  ),
+                ),
+                h("span", { className: "badge" }, a.status === "connected" ? "Connected" : "Reconnect required"),
+              ),
+              h(
+                "div",
+                { className: "row wrap" },
+                h("input", {
+                  defaultValue: a.label || "",
+                  placeholder: "Label, e.g. Clips account",
+                  "aria-label": `Label for ${a.account_name}`,
+                  maxLength: 80,
+                  onBlur: (e) => e.target.value !== (a.label || "") && v.labelSocial(p.platform, a.id, e.target.value),
+                }),
+                a.status !== "connected" &&
+                  h("button", { className: "btn sm primary", disabled: !p.enabled || s.busy, onClick: () => v.connectSocial(p.platform) }, "Reconnect"),
+                h("button", { className: "btn sm", disabled: s.busy, onClick: () => v.disconnectSocial(p.platform, a.id) }, "Disconnect"),
               ),
             ),
+          ),
           p.notice && h("p", { className: "small muted" }, p.notice),
           h(
-            "div",
-            { className: "row" },
-            (!a || a.status !== "connected") &&
-              h(
-                "button",
-                {
-                  className: "btn primary",
-                  disabled: !p.enabled || s.busy,
-                  onClick: () => v.connectSocial(p.platform),
-                },
-                `${a ? "Reconnect" : "Connect"} ${names[p.platform]}`,
-              ),
-            a &&
-              h(
-                "button",
-                {
-                  className: "btn",
-                  disabled: s.busy,
-                  onClick: () => v.disconnectSocial(p.platform),
-                },
-                "Disconnect",
-              ),
+            "button",
+            { className: accounts.length ? "btn" : "btn primary", disabled: !p.enabled || s.busy, onClick: () => v.connectSocial(p.platform) },
+            accounts.length ? `Connect another ${names[p.platform]} account` : `Connect ${names[p.platform]}`,
           ),
+          accounts.length > 0 &&
+            h("p", { className: "small muted" }, "To add another account, sign out of this one on the platform first, or the same account reconnects."),
         );
       }),
     );
@@ -463,9 +447,12 @@
                       ),
                     ),
                     remaining.map((p) => {
-                      const account = (social.accounts || []).find(
+                      const choices = (social.accounts || []).filter(
                           (a) => a.platform === p.platform,
                         ),
+                        account =
+                          choices.find((a) => a.id === v.publishAccountId(p.platform)) ||
+                          choices[0],
                         already = existing.some(
                           (j) => j.platform === p.platform,
                         ),
@@ -500,11 +487,25 @@
                               already
                                 ? "See publishing status below"
                                 : account
-                                  ? account.account_name
+                                  ? account.label || account.account_name
                                   : "No account connected",
                             ),
                           ),
                         ),
+                        choices.length > 1 &&
+                          !already &&
+                          h(
+                            "select",
+                            {
+                              value: account.id,
+                              disabled: busy,
+                              "aria-label": `${names[p.platform]} account`,
+                              onChange: (e) => v.selectPublishAccount(p.platform, e.target.value),
+                            },
+                            choices.map((a) =>
+                              h("option", { key: a.id, value: a.id }, a.label || a.account_name),
+                            ),
+                          ),
                         (!account || account.status !== "connected") &&
                           h(
                             "button",
