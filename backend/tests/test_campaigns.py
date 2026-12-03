@@ -490,7 +490,7 @@ def test_disclosure_is_really_burned_into_the_top_of_the_frame(tmp_path):
 
     def not_blue_near_top(frame):
         count = 0
-        for y in range(int(height * 0.03), int(height * 0.16), 4):
+        for y in range(int(height * 0.12), int(height * 0.2), 4):  # below the top UI bar
             for x in range(0, width, 4):
                 r, _g, b = frame[(y * width + x) * 3 : (y * width + x) * 3 + 3]
                 if b < 120 or r > 120:

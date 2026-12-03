@@ -15,6 +15,7 @@ from ..store import oid
 from .costs import spent_today
 from .db_models import (
     MomentRecord,
+    QAResultRecord,
     SourceFileRecord,
     VariantRecord,
     WatchFolderRecord,
@@ -65,6 +66,16 @@ class FactoryVariantView(BaseModel):
     render_seconds: float | None
     cost_usd: float | None
     error: str | None
+    qa_status: str | None = None
+    qa_reasons: list[str] | None = None
+
+
+class FactoryQAResult(BaseModel):
+    check: str
+    status: str
+    detail: str
+    render_id: str | None
+    created_at: int
 
 
 class FactoryMomentView(BaseModel):
@@ -173,6 +184,16 @@ class FactoryService:
                 .group_by(VariantRecord.status)
             ):
                 stages["variants_" + status] = count
+            for status, count in db.execute(
+                select(VariantRecord.qa_status, func.count(VariantRecord.id))
+                .where(
+                    VariantRecord.user_id == user_id,
+                    VariantRecord.qa_status.is_not(None),
+                    *([VariantRecord.campaign_id == campaign_id] if campaign_id else []),
+                )
+                .group_by(VariantRecord.qa_status)
+            ):
+                stages["qa_" + status] = count
             for status, count in db.execute(
                 select(MomentRecord.status, func.count(MomentRecord.id))
                 .where(
@@ -284,3 +305,18 @@ class FactoryService:
             )
             project_id = moment.project_id
         return self.moments(user_id, project_id)
+
+
+def qa_results(service, user_id, variant_id) -> list[dict]:
+    with service.database.transaction() as db:
+        variant = db.get(VariantRecord, variant_id)
+        if not variant or variant.user_id != user_id:
+            raise ApiError("NOT_FOUND", "Variant not found.", 404)
+        return [
+            {k: getattr(r, k) for k in ("check", "status", "detail", "render_id", "created_at")}
+            for r in db.scalars(
+                select(QAResultRecord)
+                .where(QAResultRecord.variant_id == variant_id)
+                .order_by(QAResultRecord.created_at, QAResultRecord.check)
+            )
+        ]

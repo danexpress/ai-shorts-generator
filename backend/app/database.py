@@ -83,6 +83,11 @@ class Database:
                 ("ai_limit_monthly", "INTEGER"),
             ],
             "auth_tokens": [("session_id", "VARCHAR(40)")],
+            "variants": [
+                ("qa_status", "VARCHAR(20)"),
+                ("qa_reasons", "JSON"),
+                ("qa_fixes", "INTEGER"),
+            ],
             "publish_batches": [("scheduled_at", "BIGINT")],
             "publish_jobs": [("scheduled_at", "BIGINT")],
             "story_projects": [

@@ -58,5 +58,9 @@ markers = ["real_probe: run uploads through the real ffprobe/ffmpeg media check"
 target-version = "py311"
 line-length = 100
 
+[tool.ruff.lint.per-file-ignores]
+# Reuses test_factory's fixtures (imported by name), which pytest injects as arguments.
+"tests/test_factory_qa.py" = ["F811"]
+
 [tool.uv.sources]
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }

@@ -2,7 +2,13 @@
 
 from fastapi import APIRouter, Request
 
-from ..factory.service import FactoryFolderRequest, FactoryMomentView, FactoryOverview
+from ..factory.service import (
+    FactoryFolderRequest,
+    FactoryMomentView,
+    FactoryOverview,
+    FactoryQAResult,
+    qa_results,
+)
 from ..social.security import SocialUser
 
 router = APIRouter(prefix="/v1/factory", tags=["Clip Factory"])
@@ -45,3 +51,9 @@ def moments(id: str, request: Request, user: SocialUser):
 def approve(id: str, request: Request, user: SocialUser):
     """Approve a moment for rendering: its variants are planned and queued."""
     return request.app.state.factory.approve_moment(user, id)
+
+
+@router.get("/variants/{id}/qa", response_model=list[FactoryQAResult], operation_id="listVariantQA")
+def variant_qa(id: str, request: Request, user: SocialUser):
+    """Every automatic QA check run on a variant's renders, with its reason."""
+    return qa_results(request.app.state.factory, user, id)

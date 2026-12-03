@@ -1,5 +1,5 @@
-"""`python -m app.factory [--once]`: watched-folder intake, transcription, moment mining
-and the render pool in one process. Run it overnight; review what it made in the morning."""
+"""`python -m app.factory [--once]`: watched-folder intake, transcription, moment mining,
+the render pool and automatic QA in one process. Run it overnight; review what it made in the morning."""
 
 import argparse
 import logging
@@ -11,13 +11,14 @@ from ..database import Database
 from ..jobs.worker import ProcessingWorker
 from ..startup import check_startup
 from .intake import Intake
+from .qa import QARunner
 from .render import RenderPool
 
 logger = logging.getLogger("app.factory")
 SCAN_EVERY = 60  # seconds between watched-folder scans
 
 
-def run_once(intake, processing, renders) -> bool:
+def run_once(intake, processing, renders, qa) -> bool:
     """One pass over every stage; True when anything happened."""
     stats = intake.scan()
     busy = bool(stats["imported"] or stats["started"])
@@ -25,9 +26,14 @@ def run_once(intake, processing, renders) -> bool:
         busy = True
     intake.start_waiting()
     rendered = renders.run()
-    if any(stats.values()) or rendered:
-        logger.info("Factory pass: %s, %d variant(s) rendered", stats, rendered)
-    return busy or bool(rendered)
+    checked = qa.run()
+    rendered += renders.run()  # variants QA sent back for one automatic re-render
+    checked += qa.run()
+    if any(stats.values()) or rendered or checked:
+        logger.info(
+            "Factory pass: %s, %d variant(s) rendered, %d checked", stats, rendered, checked
+        )
+    return busy or bool(rendered or checked)
 
 
 def main(argv=None):
@@ -42,7 +48,7 @@ def main(argv=None):
     database.initialize()
     check_startup(database, settings)
     intake, processing = Intake(database, settings), ProcessingWorker(database, settings)
-    renders = RenderPool(database, settings)
+    renders, qa = RenderPool(database, settings), QARunner(database, settings)
     running = True
 
     def stop(*_):
@@ -53,7 +59,7 @@ def main(argv=None):
     signal.signal(signal.SIGINT, stop)
     try:
         while running:
-            busy = run_once(intake, processing, renders)
+            busy = run_once(intake, processing, renders, qa)
             if args.once:
                 break
             for _ in range(1 if busy else SCAN_EVERY):

@@ -3774,6 +3774,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/variants/{id}/qa:
+    get:
+      tags:
+      - Clip Factory
+      summary: Variant Qa
+      description: Every automatic QA check run on a variant's renders, with its reason.
+      operationId: listVariantQA
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FactoryQAResult'
+                title: Response Listvariantqa
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -8494,6 +8532,16 @@ components:
           title: Error
           type: string
           nullable: true
+        qa_status:
+          title: Qa Status
+          type: string
+          nullable: true
+        qa_reasons:
+          title: Qa Reasons
+          items:
+            type: string
+          type: array
+          nullable: true
       type: object
       required:
       - id
@@ -8510,6 +8558,32 @@ components:
       - cost_usd
       - error
       title: FactoryVariantView
+    FactoryQAResult:
+      properties:
+        check:
+          type: string
+          title: Check
+        status:
+          type: string
+          title: Status
+        detail:
+          type: string
+          title: Detail
+        render_id:
+          title: Render Id
+          type: string
+          nullable: true
+        created_at:
+          type: integer
+          title: Created At
+      type: object
+      required:
+      - check
+      - status
+      - detail
+      - render_id
+      - created_at
+      title: FactoryQAResult
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

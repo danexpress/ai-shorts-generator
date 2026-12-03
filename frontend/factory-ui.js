@@ -12,6 +12,8 @@
     ["variants_rendering", "Rendering"],
     ["variants_rendered", "Rendered"],
     ["variants_failed", "Failed renders"],
+    ["qa_passed", "Passed QA"],
+    ["qa_discarded", "Discarded by QA"],
   ];
   const SCORE_NAMES = { hook: "Hook", clarity: "Clarity", campaign_fit: "Campaign fit", length_fit: "Length fit" };
 
@@ -185,8 +187,10 @@
                   "li",
                   { key: variant.id },
                   `v${variant.number}: "${variant.hook_text}" · ${variant.caption_preset} · ${(variant.end - variant.start).toFixed(1)} s · ${variant.status}` +
+                    (variant.qa_status ? ` · QA ${variant.qa_status}` : "") +
                     (variant.cost_usd ? ` · $${variant.cost_usd.toFixed(4)}` : "") +
-                    (variant.error ? ` · ${variant.error}` : ""),
+                    (variant.error ? ` · ${variant.error}` : "") +
+                    (variant.qa_reasons && variant.qa_reasons.length ? ` · ${variant.qa_reasons.join(" ")}` : ""),
                 ),
               ),
             ),

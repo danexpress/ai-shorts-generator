@@ -105,8 +105,27 @@ class VariantRecord(Base):
     error: Mapped[str | None] = mapped_column(Text)
     lease_owner: Mapped[str | None] = mapped_column(String(40))
     lease_until: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    # Automatic QA: null (not checked yet) | checking | passed | discarded
+    qa_status: Mapped[str | None] = mapped_column(String(20), index=True)
+    qa_reasons: Mapped[list | None] = mapped_column(JSON)
+    qa_fixes: Mapped[int | None] = mapped_column(Integer)  # automatic re-renders so far
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class QAResultRecord(Base):
+    """One automatic QA check of one render of a variant."""
+
+    __tablename__ = "qa_results"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    variant_id: Mapped[str] = mapped_column(
+        ForeignKey("variants.id", ondelete="CASCADE"), index=True
+    )
+    render_id: Mapped[str | None] = mapped_column(String(40))
+    check: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(10))  # pass | fixed | fail
+    detail: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[int] = mapped_column(BigInteger)
 
 
 class CostRecord(Base):

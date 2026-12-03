@@ -67,7 +67,7 @@ While a voice, render or preview runs, the page polls the story every 1.5 s, sto
 
 ## Clip Factory
 
-`factory-ui.js` holds the **Clip Factory** screen (sidebar): clips per pipeline stage and today's spend (filterable by campaign), watched folders per campaign (a local folder under the watch root, or an S3/Spaces bucket and prefix), *Scan folders now*, imported footage with its status, and each source's mined moments with scores, reasons and variant render status. *Approve for render* queues variants of a candidate moment.
+`factory-ui.js` holds the **Clip Factory** screen (sidebar): clips per pipeline stage and today's spend (filterable by campaign), watched folders per campaign (a local folder under the watch root, or an S3/Spaces bucket and prefix), *Scan folders now*, imported footage with its status, and each source's mined moments with scores, reasons, variant render status and QA result (passed, or discarded with the reasons). *Approve for render* queues variants of a candidate moment.
 
 ## Social publishing
 
