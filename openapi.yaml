@@ -3932,6 +3932,359 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/accounts:
+    get:
+      tags:
+      - Clip Factory
+      summary: Posting Accounts
+      description: Every account mapped to a campaign, with its posting limits (null = not set yet).
+      operationId: listPostingAccounts
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/PostingAccountView'
+                type: array
+                title: Response Listpostingaccounts
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/accounts/limits:
+    put:
+      tags:
+      - Clip Factory
+      summary: Save Limits
+      description: Daily cap, minimum spacing and posting window for one account (required to schedule).
+      operationId: savePostingLimits
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountLimitBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/PostingAccountView'
+                type: array
+                title: Response Savepostinglimits
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/schedule/plan:
+    post:
+      tags:
+      - Clip Factory
+      summary: Plan
+      description: Schedule approved cuts on allowed accounts within their limits; lists what was skipped and why.
+      operationId: planSchedule
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanResult'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/schedule:
+    get:
+      tags:
+      - Clip Factory
+      summary: Schedule
+      description: Upcoming posts, manual bundles due, posts ready to submit and budget alerts.
+      operationId: getSchedule
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleOverview'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/slots/{id}/bundle:
+    get:
+      tags:
+      - Clip Factory
+      summary: Bundle
+      description: The MP4, caption and checklist for posting a slot by hand.
+      operationId: getManualBundle
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BundleView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/slots/{id}/live:
+    post:
+      tags:
+      - Clip Factory
+      summary: Live
+      description: Paste the live link of a manual post; it is checked, logged and ready to submit.
+      operationId: logSlotLive
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LiveUrlBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/slots/{id}/cancel:
+    post:
+      tags:
+      - Clip Factory
+      summary: Cancel Slot
+      operationId: cancelSlot
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/submissions/{id}:
+    patch:
+      tags:
+      - Clip Factory
+      summary: Update Submission
+      description: Mark a post submitted to its campaign, then approved, rejected (with reason) or appealed.
+      operationId: updateSubmission
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmissionUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/campaigns/{id}/budget:
+    put:
+      tags:
+      - Clip Factory
+      summary: Set Budget
+      description: The campaign's remaining budget and the level to warn at; returns current alerts.
+      operationId: setCampaignBudget
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BudgetAlert'
+                title: Response Setcampaignbudget
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/digest:
+    get:
+      tags:
+      - Clip Factory
+      summary: Digest
+      description: 'Today''s to-do: manual posts due, posts to submit, budgets running low.'
+      operationId: getDigest
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Digest'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
 components:
   securitySchemes:
     bearerAuth:
@@ -8925,6 +9278,432 @@ components:
       - variant_id
       - status
       title: VariantEditResult
+    AccountLimitBody:
+      properties:
+        platform:
+          type: string
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          title: Platform
+        socialAccountId:
+          title: Socialaccountid
+          type: string
+          maxLength: 40
+          nullable: true
+        handle:
+          title: Handle
+          type: string
+          maxLength: 200
+          nullable: true
+        dailyCap:
+          type: integer
+          maximum: 25.0
+          minimum: 1.0
+          title: Dailycap
+        minSpacingMinutes:
+          type: integer
+          maximum: 1440.0
+          minimum: 15.0
+          title: Minspacingminutes
+        windowStart:
+          type: string
+          pattern: ^([01]\d|2[0-3]):[0-5]\d$
+          title: Windowstart
+        windowEnd:
+          type: string
+          pattern: ^([01]\d|2[0-3]):[0-5]\d$
+          title: Windowend
+        timezone:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Timezone
+      additionalProperties: false
+      type: object
+      required:
+      - platform
+      - dailyCap
+      - minSpacingMinutes
+      - windowStart
+      - windowEnd
+      - timezone
+      title: AccountLimitBody
+    BudgetAlert:
+      properties:
+        campaign_id:
+          type: string
+          title: Campaign Id
+        campaign_name:
+          type: string
+          title: Campaign Name
+        remaining_usd:
+          type: number
+          title: Remaining Usd
+        alert_below_usd:
+          title: Alert Below Usd
+          type: number
+          nullable: true
+        used_up:
+          type: boolean
+          title: Used Up
+      type: object
+      required:
+      - campaign_id
+      - campaign_name
+      - remaining_usd
+      - alert_below_usd
+      - used_up
+      title: BudgetAlert
+    BudgetBody:
+      properties:
+        remainingUsd:
+          title: Remainingusd
+          type: number
+          maximum: 10000000.0
+          minimum: 0.0
+          nullable: true
+        alertBelowUsd:
+          title: Alertbelowusd
+          type: number
+          maximum: 10000000.0
+          minimum: 0.0
+          nullable: true
+      additionalProperties: false
+      type: object
+      title: BudgetBody
+    BundleView:
+      properties:
+        slot:
+          $ref: '#/components/schemas/SlotView'
+        downloadUrl:
+          type: string
+          title: Downloadurl
+        filename:
+          type: string
+          title: Filename
+        checklist:
+          items:
+            type: string
+          type: array
+          title: Checklist
+      type: object
+      required:
+      - slot
+      - downloadUrl
+      - filename
+      - checklist
+      title: BundleView
+    Digest:
+      properties:
+        day:
+          type: string
+          title: Day
+        text:
+          type: string
+          title: Text
+        bundles_due:
+          items:
+            $ref: '#/components/schemas/SlotView'
+          type: array
+          title: Bundles Due
+        ready_to_submit:
+          items:
+            $ref: '#/components/schemas/SubmissionView'
+          type: array
+          title: Ready To Submit
+        budget_alerts:
+          items:
+            $ref: '#/components/schemas/BudgetAlert'
+          type: array
+          title: Budget Alerts
+      type: object
+      required:
+      - day
+      - text
+      - bundles_due
+      - ready_to_submit
+      - budget_alerts
+      title: Digest
+    LiveUrlBody:
+      properties:
+        liveUrl:
+          type: string
+          maxLength: 2000
+          minLength: 10
+          title: Liveurl
+      additionalProperties: false
+      type: object
+      required:
+      - liveUrl
+      title: LiveUrlBody
+    PlanRequest:
+      properties:
+        horizonDays:
+          type: integer
+          maximum: 14.0
+          minimum: 1.0
+          title: Horizondays
+          default: 3
+        campaignId:
+          title: Campaignid
+          type: string
+          maxLength: 40
+          nullable: true
+      additionalProperties: false
+      type: object
+      title: PlanRequest
+    PlanResult:
+      properties:
+        scheduled:
+          items:
+            $ref: '#/components/schemas/SlotView'
+          type: array
+          title: Scheduled
+        skipped:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Skipped
+      type: object
+      required:
+      - scheduled
+      - skipped
+      title: PlanResult
+    PostingAccountView:
+      properties:
+        account_key:
+          type: string
+          title: Account Key
+        platform:
+          type: string
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          title: Platform
+        label:
+          type: string
+          title: Label
+        social_account_id:
+          title: Social Account Id
+          type: string
+          nullable: true
+        handle:
+          title: Handle
+          type: string
+          nullable: true
+        campaigns:
+          items:
+            type: string
+          type: array
+          title: Campaigns
+        limits:
+          title: Limits
+          additionalProperties: true
+          type: object
+          nullable: true
+        suggested:
+          additionalProperties: true
+          type: object
+          title: Suggested
+      type: object
+      required:
+      - account_key
+      - platform
+      - label
+      - social_account_id
+      - handle
+      - campaigns
+      - limits
+      - suggested
+      title: PostingAccountView
+    ScheduleOverview:
+      properties:
+        upcoming:
+          items:
+            $ref: '#/components/schemas/SlotView'
+          type: array
+          title: Upcoming
+        bundles_due:
+          items:
+            $ref: '#/components/schemas/SlotView'
+          type: array
+          title: Bundles Due
+        ready_to_submit:
+          items:
+            $ref: '#/components/schemas/SubmissionView'
+          type: array
+          title: Ready To Submit
+        budget_alerts:
+          items:
+            $ref: '#/components/schemas/BudgetAlert'
+          type: array
+          title: Budget Alerts
+        approved_waiting:
+          type: integer
+          title: Approved Waiting
+      type: object
+      required:
+      - upcoming
+      - bundles_due
+      - ready_to_submit
+      - budget_alerts
+      - approved_waiting
+      title: ScheduleOverview
+    SlotView:
+      properties:
+        id:
+          type: string
+          title: Id
+        campaign_id:
+          type: string
+          title: Campaign Id
+        campaign_name:
+          type: string
+          title: Campaign Name
+        campaign_url:
+          title: Campaign Url
+          type: string
+          nullable: true
+        account_label:
+          type: string
+          title: Account Label
+        platform:
+          type: string
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          title: Platform
+        variant_id:
+          type: string
+          title: Variant Id
+        render_id:
+          type: string
+          title: Render Id
+        slot_at:
+          type: integer
+          title: Slot At
+        method:
+          type: string
+          title: Method
+        caption:
+          type: string
+          title: Caption
+        status:
+          type: string
+          title: Status
+        live_url:
+          title: Live Url
+          type: string
+          nullable: true
+        note:
+          title: Note
+          type: string
+          nullable: true
+      type: object
+      required:
+      - id
+      - campaign_id
+      - campaign_name
+      - campaign_url
+      - account_label
+      - platform
+      - variant_id
+      - render_id
+      - slot_at
+      - method
+      - caption
+      - status
+      - live_url
+      - note
+      title: SlotView
+    SubmissionUpdate:
+      properties:
+        status:
+          type: string
+          pattern: ^(ready|submitted|approved|rejected|appealed)$
+          title: Status
+        rejectionReason:
+          title: Rejectionreason
+          type: string
+          maxLength: 1000
+          nullable: true
+        payoutUsd:
+          title: Payoutusd
+          type: number
+          maximum: 1000000.0
+          minimum: 0.0
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      title: SubmissionUpdate
+    SubmissionView:
+      properties:
+        id:
+          type: string
+          title: Id
+        campaign_id:
+          type: string
+          title: Campaign Id
+        campaign_name:
+          type: string
+          title: Campaign Name
+        campaign_url:
+          title: Campaign Url
+          type: string
+          nullable: true
+        platform:
+          type: string
+          enum:
+          - youtube
+          - tiktok
+          - x
+          - instagram
+          title: Platform
+        live_url:
+          type: string
+          title: Live Url
+        status:
+          type: string
+          title: Status
+        submitted_at:
+          title: Submitted At
+          type: integer
+          nullable: true
+        rejection_reason:
+          title: Rejection Reason
+          type: string
+          nullable: true
+        payout_usd:
+          title: Payout Usd
+          type: number
+          nullable: true
+        created_at:
+          type: integer
+          title: Created At
+      type: object
+      required:
+      - id
+      - campaign_id
+      - campaign_name
+      - campaign_url
+      - platform
+      - live_url
+      - status
+      - submitted_at
+      - rejection_reason
+      - payout_usd
+      - created_at
+      title: SubmissionView
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

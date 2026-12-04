@@ -46,6 +46,10 @@ class CampaignRecord(Base):
     status: Mapped[str] = mapped_column(String(20))  # draft | active | paused | ended
     notes: Mapped[str | None] = mapped_column(Text)
     brief: Mapped[str | None] = mapped_column(Text)  # the pasted brief, kept for reference
+    # Remaining campaign budget the creator enters by hand, and when to warn about it.
+    budget_remaining_usd: Mapped[float | None] = mapped_column(Float)
+    budget_alert_below_usd: Mapped[float | None] = mapped_column(Float)
+    budget_updated_at: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
 

@@ -90,6 +90,11 @@ class Database:
                 ("review_status", "VARCHAR(20)"),
             ],
             "moments": [("review_status", "VARCHAR(20)")],
+            "campaigns": [
+                ("budget_remaining_usd", "FLOAT"),
+                ("budget_alert_below_usd", "FLOAT"),
+                ("budget_updated_at", "BIGINT"),
+            ],
             "publish_batches": [("scheduled_at", "BIGINT")],
             "publish_jobs": [("scheduled_at", "BIGINT")],
             "story_projects": [

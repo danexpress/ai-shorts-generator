@@ -678,6 +678,44 @@ test('review queue: keyboard approve, reject with a numbered reason, back, edit'
   assert.equal(page.reviewKey('x'), false);
 });
 
+test('schedule: limits are saved explicitly, then planning, manual bundles and submissions', async t => {
+  const calls = [];
+  const account = { account_key: 'handle:tiktok:@me', platform: 'tiktok', label: '@me', social_account_id: null, handle: '@me', campaigns: ['Acme'], limits: null, suggested: { daily_cap: 3, min_spacing_minutes: 180, window_start: '08:00', window_end: '22:00' } };
+  const slot = { id: 'slot_1', campaign_id: 'cmp_1', campaign_name: 'Acme', campaign_url: null, account_label: 'TikTok · @me', platform: 'tiktok', variant_id: 'var_1', render_id: 'rnd_1', slot_at: Date.now() + 3600e3, method: 'manual', caption: '#ad Watch', status: 'scheduled', live_url: null, note: null };
+  const overview = { upcoming: [slot], bundles_due: [slot], ready_to_submit: [], budget_alerts: [], approved_waiting: 1 };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [{ id: 'cmp_1', name: 'Acme', sources: [], accounts: [] }],
+    getSchedule: async () => overview, listPostingAccounts: async () => [account], getDigest: async () => ({ day: 'today', text: 'Clip Factory digest', bundles_due: [], ready_to_submit: [], budget_alerts: [] }),
+    savePostingLimits: async (body) => { calls.push(['limits', body]); return [{ ...account, limits: { daily_cap: body.dailyCap } }]; },
+    planSchedule: async (body) => { calls.push(['plan', body]); return { scheduled: [slot], skipped: [{ variant_id: 'var_2', hook: 'Other', reason: 'Set posting limits for @x first.' }] }; },
+    getManualBundle: async (id) => ({ slot, downloadUrl: '/v1/rendered/rnd_1?download=true', filename: 'clip.mp4', checklist: ['Post it'] }),
+    logSlotLive: async (id, body) => { calls.push(['live', id, body]); return { ...slot, status: 'posted' }; },
+    updateSubmission: async (id, body) => { calls.push(['submission', id, body]); return {}; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.go('schedule');
+  await new Promise(resolve => setImmediate(resolve));
+  const form = page.state.schedule.limits['handle:tiktok:@me'];
+  assert.equal(form.dailyCap, 3);  // suggested values prefill the form; nothing is saved yet
+  assert.equal(calls.length, 0);
+  page.scheduleState(x => ({ limits: { ...x.limits, 'handle:tiktok:@me': { ...form, dailyCap: '2' } } }));
+  await page.saveLimits(account);
+  assert.equal(JSON.stringify(calls[0][1]), JSON.stringify({ platform: 'tiktok', handle: '@me', dailyCap: 2, minSpacingMinutes: 180, windowStart: '08:00', windowEnd: '22:00', timezone: form.timezone }));
+  await page.planSchedule();
+  assert.equal(calls[1][1].horizonDays, 3);
+  assert.equal(page.state.schedule.planResult.skipped[0].reason, 'Set posting limits for @x first.');
+  await page.openBundle('slot_1');
+  assert.ok(page.state.schedule.bundle.downloadUrl.startsWith('http'));
+  page.scheduleState(x => ({ liveUrls: { ...x.liveUrls, slot_1: ' https://www.tiktok.com/@me/video/1 ' } }));
+  await page.logLive('slot_1');
+  assert.equal(JSON.stringify(calls[2]), JSON.stringify(['live', 'slot_1', { liveUrl: 'https://www.tiktok.com/@me/video/1' }]));
+  assert.equal(page.state.schedule.bundle, null);
+  await page.markSubmission('sub_1', 'submitted');
+  assert.equal(JSON.stringify(calls[3]), JSON.stringify(['submission', 'sub_1', { status: 'submitted' }]));
+});
+
 test('the usage page shows this month\'s AI actions and tokens', async t => {
   const ai = { usedActions: 7, limitActions: 100, remainingActions: 93, inputTokens: 12000, outputTokens: 3400 };
   const api = { me: async () => session, listProjects: async () => [], getUsage: async () => ({ usedMinutes: 1, limitMinutes: 60, remainingMinutes: 59, entries: [], ai }) };

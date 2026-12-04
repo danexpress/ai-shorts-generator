@@ -161,3 +161,71 @@ class CostRecord(Base):
     amount_usd: Mapped[float] = mapped_column(Float)
     ref_id: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class AccountLimitRecord(Base):
+    """Mandatory posting limits for one posting account (a connected account, or a
+    platform + handle posted from by hand), shared by every campaign it posts for."""
+
+    __tablename__ = "account_limits"
+    __table_args__ = (UniqueConstraint("user_id", "account_key", name="uq_account_limit"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    account_key: Mapped[str] = mapped_column(
+        String(300)
+    )  # social:<id> | handle:<platform>:<handle>
+    platform: Mapped[str] = mapped_column(String(16))
+    label: Mapped[str] = mapped_column(String(200))
+    daily_cap: Mapped[int] = mapped_column(Integer)
+    min_spacing_minutes: Mapped[int] = mapped_column(Integer)
+    window_start: Mapped[str] = mapped_column(String(5))  # local HH:MM
+    window_end: Mapped[str] = mapped_column(String(5))
+    timezone: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class ScheduleSlotRecord(Base):
+    """An approved cut assigned to an account and time: posted through the platform API
+    (a scheduled publish job) or as a manual bundle the creator posts and links back."""
+
+    __tablename__ = "schedule_slots"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(String(40), index=True)
+    campaign_account_id: Mapped[str] = mapped_column(String(40), index=True)
+    account_key: Mapped[str] = mapped_column(String(300), index=True)
+    platform: Mapped[str] = mapped_column(String(16))
+    variant_id: Mapped[str] = mapped_column(String(40), index=True)
+    render_id: Mapped[str] = mapped_column(String(40))
+    slot_at: Mapped[int] = mapped_column(BigInteger, index=True)
+    method: Mapped[str] = mapped_column(String(10))  # api | manual
+    caption: Mapped[str] = mapped_column(Text)
+    metadata_json: Mapped[dict] = mapped_column(JSON)  # the platform fields used
+    # scheduled | posted | failed | canceled   (manual slots wait as "scheduled")
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    publish_batch_id: Mapped[str | None] = mapped_column(String(40))
+    campaign_post_id: Mapped[str | None] = mapped_column(String(40))
+    live_url: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class SubmissionRecord(Base):
+    """A live post to submit to its campaign (Content Rewards, Vyro, …) and what came of it."""
+
+    __tablename__ = "submissions"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(String(40), index=True)
+    campaign_post_id: Mapped[str] = mapped_column(String(40), unique=True)
+    slot_id: Mapped[str | None] = mapped_column(String(40))
+    platform: Mapped[str] = mapped_column(String(16))
+    live_url: Mapped[str] = mapped_column(Text)
+    # ready (to submit) | submitted | approved | rejected | appealed
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    submitted_at: Mapped[int | None] = mapped_column(BigInteger)
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
+    payout_usd: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[int] = mapped_column(BigInteger)

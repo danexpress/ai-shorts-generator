@@ -128,6 +128,16 @@
     ['getReviewQueue', 'GET', '/v1/factory/review'],
     ['decideMoment', 'POST', '/v1/factory/review/{momentId}'],
     ['editVariant', 'POST', '/v1/factory/variants/{id}/edit'],
+    ['listPostingAccounts', 'GET', '/v1/factory/accounts'],
+    ['savePostingLimits', 'PUT', '/v1/factory/accounts/limits'],
+    ['planSchedule', 'POST', '/v1/factory/schedule/plan'],
+    ['getSchedule', 'GET', '/v1/factory/schedule'],
+    ['getManualBundle', 'GET', '/v1/factory/slots/{id}/bundle'],
+    ['logSlotLive', 'POST', '/v1/factory/slots/{id}/live'],
+    ['cancelSlot', 'POST', '/v1/factory/slots/{id}/cancel'],
+    ['updateSubmission', 'PATCH', '/v1/factory/submissions/{id}'],
+    ['setCampaignBudget', 'PUT', '/v1/factory/campaigns/{id}/budget'],
+    ['getDigest', 'GET', '/v1/factory/digest'],
     ['listCampaigns', 'GET', '/v1/campaigns'],
     ['createCampaign', 'POST', '/v1/campaigns'],
     ['extractCampaignBrief', 'POST', '/v1/campaign-briefs'],
@@ -985,7 +995,7 @@
     for (const method of API_METHODS.filter(m => /Campaign/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('CAMPAIGNS_UNAVAILABLE', 'Campaigns need the real backend.', 503); });
     api.listCampaigns = () => op(() => { requireUser(); return []; });
     // Clip Factory needs the real backend and local transcription.
-    for (const method of ['getFactory', 'addWatchFolder', 'removeWatchFolder', 'scanWatchFolders', 'listMoments', 'approveMoment', 'listVariantQA', 'getReviewQueue', 'decideMoment', 'editVariant']) api[method] = () => op(() => { requireUser(); throw new ApiError('FACTORY_UNAVAILABLE', 'Clip Factory needs the real backend.', 503); });
+    for (const method of ['getFactory', 'addWatchFolder', 'removeWatchFolder', 'scanWatchFolders', 'listMoments', 'approveMoment', 'listVariantQA', 'getReviewQueue', 'decideMoment', 'editVariant', 'listPostingAccounts', 'savePostingLimits', 'planSchedule', 'getSchedule', 'getManualBundle', 'logSlotLive', 'cancelSlot', 'updateSubmission', 'setCampaignBudget', 'getDigest']) api[method] = () => op(() => { requireUser(); throw new ApiError('FACTORY_UNAVAILABLE', 'Clip Factory needs the real backend.', 503); });
     // Story Mode needs the real script writer, voices and FFmpeg: the mock only says so.
     for (const method of API_METHODS.filter(m => /Stor(y|ies)/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('STORY_UNAVAILABLE', null, 503); });
 

@@ -9,6 +9,21 @@ from ..factory.review import (
     VariantEdit,
     VariantEditResult,
 )
+from ..factory.schedule import (
+    AccountLimitBody,
+    BudgetAlert,
+    BudgetBody,
+    BundleView,
+    Digest,
+    LiveUrlBody,
+    PlanRequest,
+    PlanResult,
+    PostingAccountView,
+    ScheduleOverview,
+    SlotView,
+    SubmissionUpdate,
+    SubmissionView,
+)
 from ..factory.service import (
     FactoryFolderRequest,
     FactoryMomentView,
@@ -86,3 +101,71 @@ def decide(momentId: str, body: ReviewDecision, request: Request, user: SocialUs
 def edit_variant(id: str, body: VariantEdit, request: Request, user: SocialUser):
     """Change the hook line or caption style; the variant is rendered and checked again."""
     return request.app.state.review.edit(user, id, body)
+
+
+# ---------- accounts, scheduling, submissions ----------
+
+
+@router.get(
+    "/accounts", response_model=list[PostingAccountView], operation_id="listPostingAccounts"
+)
+def posting_accounts(request: Request, user: SocialUser):
+    """Every account mapped to a campaign, with its posting limits (null = not set yet)."""
+    return request.app.state.schedule.posting_accounts(user)
+
+
+@router.put(
+    "/accounts/limits", response_model=list[PostingAccountView], operation_id="savePostingLimits"
+)
+def save_limits(body: AccountLimitBody, request: Request, user: SocialUser):
+    """Daily cap, minimum spacing and posting window for one account (required to schedule)."""
+    return request.app.state.schedule.save_limits(user, body)
+
+
+@router.post("/schedule/plan", response_model=PlanResult, operation_id="planSchedule")
+def plan(body: PlanRequest, request: Request, user: SocialUser):
+    """Schedule approved cuts on allowed accounts within their limits; lists what was skipped and why."""
+    return request.app.state.schedule.plan(user, body)
+
+
+@router.get("/schedule", response_model=ScheduleOverview, operation_id="getSchedule")
+def schedule(request: Request, user: SocialUser):
+    """Upcoming posts, manual bundles due, posts ready to submit and budget alerts."""
+    return request.app.state.schedule.overview(user)
+
+
+@router.get("/slots/{id}/bundle", response_model=BundleView, operation_id="getManualBundle")
+def bundle(id: str, request: Request, user: SocialUser):
+    """The MP4, caption and checklist for posting a slot by hand."""
+    return request.app.state.schedule.bundle(user, id)
+
+
+@router.post("/slots/{id}/live", response_model=SlotView, operation_id="logSlotLive")
+def live(id: str, body: LiveUrlBody, request: Request, user: SocialUser):
+    """Paste the live link of a manual post; it is checked, logged and ready to submit."""
+    return request.app.state.schedule.record_live(user, id, body)
+
+
+@router.post("/slots/{id}/cancel", response_model=SlotView, operation_id="cancelSlot")
+def cancel_slot(id: str, request: Request, user: SocialUser):
+    return request.app.state.schedule.cancel(user, id)
+
+
+@router.patch("/submissions/{id}", response_model=SubmissionView, operation_id="updateSubmission")
+def update_submission(id: str, body: SubmissionUpdate, request: Request, user: SocialUser):
+    """Mark a post submitted to its campaign, then approved, rejected (with reason) or appealed."""
+    return request.app.state.schedule.update_submission(user, id, body)
+
+
+@router.put(
+    "/campaigns/{id}/budget", response_model=list[BudgetAlert], operation_id="setCampaignBudget"
+)
+def set_budget(id: str, body: BudgetBody, request: Request, user: SocialUser):
+    """The campaign's remaining budget and the level to warn at; returns current alerts."""
+    return request.app.state.schedule.set_budget(user, id, body)
+
+
+@router.get("/digest", response_model=Digest, operation_id="getDigest")
+def digest(request: Request, user: SocialUser):
+    """Today's to-do: manual posts due, posts to submit, budgets running low."""
+    return request.app.state.schedule.digest(user)
