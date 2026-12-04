@@ -34,6 +34,10 @@ REVIEWED_SCOPES = {
     "offline.access",
     "instagram_business_basic",
     "instagram_business_content_publish",
+    # Read-only metrics permissions, requested only when a METRICS_* setting is on.
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+    "video.list",
+    "instagram_business_manage_insights",
 }
 
 ENGAGEMENT = re.compile(

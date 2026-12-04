@@ -716,6 +716,37 @@ test('schedule: limits are saved explicitly, then planning, manual bundles and s
   assert.equal(JSON.stringify(calls[3]), JSON.stringify(['submission', 'sub_1', { status: 'submitted' }]));
 });
 
+test('report: timer, threshold and typed-in views go through the API', async t => {
+  const calls = [];
+  const report = { days: 7, campaigns: [{ campaign_id: 'cmp_1', campaign_name: 'Acme', hours: 2, posts: 1, views: 3000, estimated_usd: 6, paid_usd: null, earnings_per_hour: 3, earnings_basis: 'estimated', submission_approval_rate: null, review_approval_rate: 1, deprioritised: false }],
+    breakdowns: {}, rejection_reasons: [], review_approval_rate: 1, timer: null, min_earnings_per_hour: 5, guidance: [], posts: [{ submission_id: 'sub_1', campaign_name: 'Acme', platform: 'tiktok', live_url: 'https://www.tiktok.com/@me/video/1', views: null, retention: null, estimated: 0, payout: null, status: 'ready', created_at: 1 }] };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [{ id: 'cmp_1', name: 'Acme', sources: [], accounts: [] }],
+    getReport: async (body, opts) => { calls.push(['report', opts.query.days]); return report; },
+    startTimer: async (body) => { calls.push(['start', body]); return { timer: { campaign_id: 'cmp_1', campaign_name: 'Acme', started_at: 1 } }; },
+    stopTimer: async () => { calls.push(['stop']); return { timer: null }; },
+    enterViews: async (id, body) => { calls.push(['views', id, body]); return { submission_id: id, views: body.views, estimated_earnings_usd: 6 }; },
+    saveFactoryPreferences: async (body) => { calls.push(['prefs', body]); return { ...report, min_earnings_per_hour: body.minEarningsPerHour }; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.go('report');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.state.report.threshold, '5');  // the saved threshold prefills the field
+  page.reportState({ timerCampaign: 'cmp_1' });
+  await page.startTimer();
+  assert.equal(page.state.report.data.timer.campaign_name, 'Acme');
+  await page.stopTimer();
+  page.reportState({ views: { sub_1: '3000' } });
+  await page.saveViews('sub_1');
+  page.reportState({ threshold: '' });
+  await page.saveThreshold();
+  const sent = calls.filter(c => c[0] !== 'report');
+  assert.equal(JSON.stringify(sent), JSON.stringify([['start', { campaignId: 'cmp_1' }], ['stop'], ['views', 'sub_1', { views: 3000 }], ['prefs', { minEarningsPerHour: null }]]));
+  assert.equal(calls[0][1], 7);
+});
+
 test('the usage page shows this month\'s AI actions and tokens', async t => {
   const ai = { usedActions: 7, limitActions: 100, remainingActions: 93, inputTokens: 12000, outputTokens: 3400 };
   const api = { me: async () => session, listProjects: async () => [], getUsage: async () => ({ usedMinutes: 1, limitMinutes: 60, remainingMinutes: 59, entries: [], ai }) };

@@ -15,8 +15,14 @@ from ..config import Settings
 from ..database import Database
 from ..db_models import UserRecord
 from ..jobs.worker import ProcessingWorker
+from ..social.accounts import AccountService
+from ..social.adapters import publishers
+from ..social.config import SocialSettings
+from ..social.http import ProviderHTTP
 from ..startup import check_startup
 from .intake import Intake
+from .learning import refresh_all
+from .metrics import MetricsService
 from .qa import QARunner
 from .render import RenderPool
 from .schedule import ScheduleService
@@ -25,7 +31,7 @@ logger = logging.getLogger("app.factory")
 SCAN_EVERY = 60  # seconds between watched-folder scans
 
 
-def run_once(intake, processing, renders, qa, schedule=None) -> bool:
+def run_once(intake, processing, renders, qa, schedule=None, metrics=None) -> bool:
     """One pass over every stage; True when anything happened."""
     stats = intake.scan()
     busy = bool(stats["imported"] or stats["started"])
@@ -37,13 +43,18 @@ def run_once(intake, processing, renders, qa, schedule=None) -> bool:
     rendered += renders.run()  # variants QA sent back for one automatic re-render
     checked += qa.run()
     synced = schedule.sync() if schedule else 0  # API posts that went live or failed
-    if any(stats.values()) or rendered or checked or synced:
+    pulled = metrics.pull() if metrics else 0  # views of live posts, every 6 h each
+    if pulled:
+        refresh_all(metrics.database, metrics.now())
+    if any(stats.values()) or rendered or checked or synced or pulled:
         logger.info(
-            "Factory pass: %s, %d variant(s) rendered, %d checked, %d post(s) updated",
+            "Factory pass: %s, %d variant(s) rendered, %d checked, %d post(s) updated, "
+            "%d metric(s) pulled",
             stats,
             rendered,
             checked,
             synced,
+            pulled,
         )
     return busy or bool(rendered or checked)
 
@@ -83,6 +94,10 @@ def main(argv=None):
     intake, processing = Intake(database, settings), ProcessingWorker(database, settings)
     renders, qa = RenderPool(database, settings), QARunner(database, settings)
     schedule = ScheduleService(database, settings, None, None)
+    social = SocialSettings()
+    http = ProviderHTTP()
+    accounts = AccountService(database, social, time.time, publishers(social, http))
+    metrics = MetricsService(database, accounts)
     running = True
 
     def stop(*_):
@@ -93,7 +108,7 @@ def main(argv=None):
     signal.signal(signal.SIGINT, stop)
     try:
         while running:
-            busy = run_once(intake, processing, renders, qa, schedule)
+            busy = run_once(intake, processing, renders, qa, schedule, metrics)
             if args.once:
                 break
             for _ in range(1 if busy else SCAN_EVERY):
@@ -101,6 +116,7 @@ def main(argv=None):
                     break
                 time.sleep(1)
     finally:
+        http.close()
         database.dispose()
 
 

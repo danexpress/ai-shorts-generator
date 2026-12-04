@@ -63,6 +63,16 @@ class SocialSettings:
         default_factory=lambda: int(os.getenv("YOUTUBE_DAILY_UNITS", "10000"))
     )
     tiktok_audited: bool = field(default_factory=lambda: flag("TIKTOK_PUBLISHING_AUDITED"))
+    # Clip Factory metrics from official APIs for the creator's own posts. YouTube view
+    # counts use the existing youtube.readonly scope. The others need an extra read-only
+    # permission the platform must have approved for this app (and a reconnect), or cost
+    # money (X reads), so they are off until turned on.
+    metrics_youtube_retention: bool = field(
+        default_factory=lambda: flag("METRICS_YOUTUBE_RETENTION")
+    )
+    metrics_tiktok: bool = field(default_factory=lambda: flag("METRICS_TIKTOK"))
+    metrics_instagram: bool = field(default_factory=lambda: flag("METRICS_INSTAGRAM"))
+    metrics_x: bool = field(default_factory=lambda: flag("METRICS_X"))
     # Meta App Review approved Advanced Access for instagram_business_content_publish.
     instagram_approved: bool = field(default_factory=lambda: flag("INSTAGRAM_PUBLISHING_APPROVED"))
     copy_url: str = field(default_factory=lambda: os.getenv("SOCIAL_COPY_API_URL", ""))

@@ -229,3 +229,58 @@ class SubmissionRecord(Base):
     payout_usd: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class MetricSnapshotRecord(Base):
+    """Views (and retention, where the platform reports it) of one live post at one time,
+    from the platform's official API for the creator's own account, or typed in."""
+
+    __tablename__ = "metric_snapshots"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.id", ondelete="CASCADE"), index=True
+    )
+    source: Mapped[str] = mapped_column(String(10))  # api | manual
+    views: Mapped[int] = mapped_column(BigInteger)
+    avg_view_percentage: Mapped[float | None] = mapped_column(Float)
+    captured_at: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
+class WorkSessionRecord(Base):
+    """Time spent on a campaign (start/stop timer), for earnings per hour."""
+
+    __tablename__ = "work_sessions"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    campaign_id: Mapped[str] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
+    )
+    started_at: Mapped[int] = mapped_column(BigInteger, index=True)
+    ended_at: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class FactoryPreferencesRecord(Base):
+    """Per-creator factory preferences."""
+
+    __tablename__ = "factory_preferences"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    # Campaigns earning less per tracked hour than this are deprioritised (null = off).
+    min_earnings_per_hour: Mapped[float | None] = mapped_column(Float)
+    updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class PatternWeightRecord(Base):
+    """What has worked: average views of posts with one trait relative to all posts."""
+
+    __tablename__ = "pattern_weights"
+    __table_args__ = (UniqueConstraint("user_id", "dimension", "value", name="uq_pattern"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    # hook_type | length | caption_style | platform | post_hour
+    dimension: Mapped[str] = mapped_column(String(20))
+    value: Mapped[str] = mapped_column(String(60))
+    posts: Mapped[int] = mapped_column(Integer)
+    avg_views: Mapped[float] = mapped_column(Float)
+    lift: Mapped[float] = mapped_column(Float)  # avg_views / overall average
+    updated_at: Mapped[int] = mapped_column(BigInteger)

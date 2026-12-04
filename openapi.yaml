@@ -4285,6 +4285,178 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
       security:
       - bearerAuth: []
+  /v1/factory/timer/start:
+    post:
+      tags:
+      - Clip Factory
+      summary: Start Timer
+      description: Start timing work on a campaign (stops any other running timer).
+      operationId: startTimer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimerStart'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimerView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/timer/stop:
+    post:
+      tags:
+      - Clip Factory
+      summary: Stop Timer
+      operationId: stopTimer
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimerView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/submissions/{id}/views:
+    post:
+      tags:
+      - Clip Factory
+      summary: Enter Views
+      description: Views typed in by hand, for platforms whose metrics aren't read automatically.
+      operationId: enterViews
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ViewsEntry'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ViewsResult'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/report:
+    get:
+      tags:
+      - Clip Factory
+      summary: Report
+      description: Earnings per hour, approval rates and what gets views, for the last `days` days.
+      operationId: getReport
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: days
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 7
+          title: Days
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/factory/preferences:
+    put:
+      tags:
+      - Clip Factory
+      summary: Preferences
+      description: The earnings-per-hour threshold below which campaigns are deprioritised.
+      operationId: saveFactoryPreferences
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreferencesBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
 components:
   securitySchemes:
     bearerAuth:
@@ -9704,6 +9876,130 @@ components:
       - payout_usd
       - created_at
       title: SubmissionView
+    PreferencesBody:
+      properties:
+        minEarningsPerHour:
+          title: Minearningsperhour
+          type: number
+          maximum: 100000.0
+          minimum: 0.0
+          nullable: true
+      additionalProperties: false
+      type: object
+      title: PreferencesBody
+    ReportView:
+      properties:
+        days:
+          type: integer
+          title: Days
+        campaigns:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Campaigns
+        breakdowns:
+          additionalProperties:
+            items:
+              additionalProperties: true
+              type: object
+            type: array
+          type: object
+          title: Breakdowns
+        rejection_reasons:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Rejection Reasons
+        review_approval_rate:
+          title: Review Approval Rate
+          type: number
+          nullable: true
+        timer:
+          title: Timer
+          additionalProperties: true
+          type: object
+          nullable: true
+        min_earnings_per_hour:
+          title: Min Earnings Per Hour
+          type: number
+          nullable: true
+        guidance:
+          items:
+            type: string
+          type: array
+          title: Guidance
+        posts:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Posts
+      type: object
+      required:
+      - days
+      - campaigns
+      - breakdowns
+      - rejection_reasons
+      - review_approval_rate
+      - timer
+      - min_earnings_per_hour
+      - guidance
+      - posts
+      title: ReportView
+    TimerStart:
+      properties:
+        campaignId:
+          type: string
+          maxLength: 40
+          minLength: 1
+          title: Campaignid
+      additionalProperties: false
+      type: object
+      required:
+      - campaignId
+      title: TimerStart
+    TimerView:
+      properties:
+        timer:
+          title: Timer
+          additionalProperties: true
+          type: object
+          nullable: true
+      type: object
+      required:
+      - timer
+      title: TimerView
+    ViewsEntry:
+      properties:
+        views:
+          type: integer
+          maximum: 10000000000.0
+          minimum: 0.0
+          title: Views
+      additionalProperties: false
+      type: object
+      required:
+      - views
+      title: ViewsEntry
+    ViewsResult:
+      properties:
+        submission_id:
+          type: string
+          title: Submission Id
+        views:
+          type: integer
+          title: Views
+        estimated_earnings_usd:
+          type: number
+          title: Estimated Earnings Usd
+      type: object
+      required:
+      - submission_id
+      - views
+      - estimated_earnings_usd
+      title: ViewsResult
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

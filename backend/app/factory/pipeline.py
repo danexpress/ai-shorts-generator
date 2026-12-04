@@ -20,6 +20,7 @@ from ..llm_openai import build_llm
 from ..store import oid
 from .costs import record_cost
 from .db_models import MomentRecord, SourceFileRecord, VariantRecord
+from .learning import deprioritised, learned_for
 from .mining import PROMPT_VERSION, MiningFailed, bounds_for, mine
 from .variants import plan_variants
 
@@ -52,6 +53,9 @@ def mine_job(worker, job_id) -> None:
         source = db.get(CampaignSourceRecord, project_id)
         campaign_id = source.campaign_id if source else ""
         campaign = campaign_view(db, db.get(CampaignRecord, campaign_id)) if campaign_id else None
+        # What this creator's results say works, and whether this campaign earns enough.
+        learned = learned_for(db, user_id, worker.now())
+        slow = campaign_id in deprioritised(db, user_id, worker.now())
     cheap, strong = worker.mining_models()
     try:
         moments = mine(
@@ -62,6 +66,7 @@ def mine_job(worker, job_id) -> None:
             cheap,
             strong,
             worker.settings.factory_variants,
+            learned,
         )
     except (MiningFailed, LLMUnavailable) as exc:
         logger.warning("Moment mining failed for job %s: %s", job_id, exc)
@@ -95,6 +100,8 @@ def mine_job(worker, job_id) -> None:
             project, dict(job.params), clips, PROMPT_VERSION, worker.settings.mining_model
         )
         top = worker.settings.factory_render_top
+        if slow:  # below the creator's earnings-per-hour threshold: render fewer
+            top = max(1, top // 2)
         for rank, m in enumerate(moments, 1):
             record = MomentRecord(
                 id=oid("mom"),
@@ -116,7 +123,7 @@ def mine_job(worker, job_id) -> None:
             )
             db.add(record)
             if rank <= top and campaign is not None:
-                approve(db, worker.settings, record, segments, campaign, now)
+                approve(db, worker.settings, record, segments, campaign, now, learned)
         store.stage_done(job, project, now)
     logger.info(
         "Job %s mined %d moment(s) in %.1fs", job_id, len(moments), time.monotonic() - started
@@ -136,14 +143,20 @@ def record_mining_cost(worker, user_id, project_id, *models):
         logger.exception("Could not record mining cost for %s", project_id)
 
 
-def approve(db, settings, moment: MomentRecord, segments, campaign: dict, now) -> list:
-    """Approve a moment for rendering: plan its variants and queue them."""
+def approve(
+    db, settings, moment: MomentRecord, segments, campaign: dict, now, learned=None
+) -> list:
+    """Approve a moment for rendering: plan its variants (caption styles that have
+    earned views first) and queue them."""
     if moment.status == "approved":
         return []
     low, high = bounds_for(campaign)
     moment.status = "approved"
     variants = []
-    for plan in plan_variants(moment, segments, low, high, settings.factory_variants):
+    if learned is None:
+        learned = learned_for(db, moment.user_id, now)
+    presets = learned.preset_order()
+    for plan in plan_variants(moment, segments, low, high, settings.factory_variants, presets):
         variant = VariantRecord(
             id=oid("var"),
             moment_id=moment.id,

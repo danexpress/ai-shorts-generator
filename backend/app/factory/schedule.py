@@ -501,7 +501,16 @@ class ScheduleService:
                 for c in db.scalars(select(CampaignRecord).where(CampaignRecord.user_id == user_id))
             }
             low = {a["campaign_id"] for a in budget_alerts(db, user_id) if not a["used_up"]}
-            candidates.sort(key=lambda vm: (vm[1].campaign_id not in low, -vm[1].score))
+            from .learning import deprioritised
+
+            slow = deprioritised(db, user_id, now)  # below the earnings-per-hour threshold
+            candidates.sort(
+                key=lambda vm: (
+                    vm[1].campaign_id in slow,
+                    vm[1].campaign_id not in low,
+                    -vm[1].score,
+                )
+            )
             limits = {
                 r.account_key: r
                 for r in db.scalars(

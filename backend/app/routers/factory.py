@@ -2,6 +2,8 @@
 
 from fastapi import APIRouter, Request
 
+from ..factory.learning import PreferencesBody, ReportView, TimerStart, TimerView, ViewsEntry
+from ..factory.metrics import ViewsResult
 from ..factory.review import (
     ReviewDecision,
     ReviewDecisionResult,
@@ -169,3 +171,35 @@ def set_budget(id: str, body: BudgetBody, request: Request, user: SocialUser):
 def digest(request: Request, user: SocialUser):
     """Today's to-do: manual posts due, posts to submit, budgets running low."""
     return request.app.state.schedule.digest(user)
+
+
+# ---------- learning loop ----------
+
+
+@router.post("/timer/start", response_model=TimerView, operation_id="startTimer")
+def start_timer(body: TimerStart, request: Request, user: SocialUser):
+    """Start timing work on a campaign (stops any other running timer)."""
+    return request.app.state.learning.start_timer(user, body.campaignId)
+
+
+@router.post("/timer/stop", response_model=TimerView, operation_id="stopTimer")
+def stop_timer(request: Request, user: SocialUser):
+    return request.app.state.learning.stop_timer(user)
+
+
+@router.post("/submissions/{id}/views", response_model=ViewsResult, operation_id="enterViews")
+def enter_views(id: str, body: ViewsEntry, request: Request, user: SocialUser):
+    """Views typed in by hand, for platforms whose metrics aren't read automatically."""
+    return request.app.state.metrics.enter(user, id, body.views)
+
+
+@router.get("/report", response_model=ReportView, operation_id="getReport")
+def report(request: Request, user: SocialUser, days: int = 7):
+    """Earnings per hour, approval rates and what gets views, for the last `days` days."""
+    return request.app.state.learning.report(user, max(1, min(days, 90)))
+
+
+@router.put("/preferences", response_model=ReportView, operation_id="saveFactoryPreferences")
+def preferences(body: PreferencesBody, request: Request, user: SocialUser):
+    """The earnings-per-hour threshold below which campaigns are deprioritised."""
+    return request.app.state.learning.set_preferences(user, body)

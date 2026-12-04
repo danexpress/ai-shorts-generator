@@ -16,6 +16,8 @@ from .config import Settings
 from .database import Database
 from .db_models import DatabaseState, UserRecord
 from .errors import ApiError, error_response
+from .factory.learning import LearningService
+from .factory.metrics import MetricsService
 from .factory.review import ReviewService
 from .factory.schedule import ScheduleService
 from .factory.service import FactoryService
@@ -131,6 +133,8 @@ def create_app(
     app.state.schedule = ScheduleService(
         database, settings, app.state.social_publishing, app.state.campaigns, clock
     )
+    app.state.learning = LearningService(database, clock)
+    app.state.metrics = MetricsService(database, app.state.social_accounts, clock)
     app.state.social_autopost = AutopostService(
         database, app.state.social_publishing, app.state.social_copy, clock
     )

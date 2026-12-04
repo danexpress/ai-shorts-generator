@@ -225,8 +225,12 @@ def escalate(llm, candidates, units, campaign, hooks):
         candidate.update(hooks=change["hooks"], reason=change["reason"], tier="escalated")
 
 
-def mine(segments, duration, campaign, settings, cheap, strong, hooks=3) -> list[dict]:
-    """Ranked candidates: [{start, end, scores, score, hooks, hook, reason, tier}]."""
+def mine(
+    segments, duration, campaign, settings, cheap, strong, hooks=3, learned=None
+) -> list[dict]:
+    """Ranked candidates: [{start, end, scores, score, hooks, hook, reason, tier,
+    pattern_bonus}]. `learned` (the creator's results) adds prompt guidance and a small,
+    capped bonus for hook types and lengths that have earned views."""
     units = sentences(segments)
     if not units:
         return []
@@ -236,6 +240,11 @@ def mine(segments, duration, campaign, settings, cheap, strong, hooks=3) -> list
     system = SYSTEM.format(
         min_seconds=low, max_seconds=high, hooks=hooks, campaign=campaign_text(campaign)
     )
+    if learned and learned.guidance:
+        system += (
+            "\n\nWhat has worked for this creator (evidence; the brief still comes first):\n- "
+            + "\n- ".join(learned.guidance)
+        )
     found = []
     parts = windows(units, settings.highlight_window_tokens, WINDOW_OVERLAP_SECONDS)
     for part in parts:
@@ -256,7 +265,9 @@ def mine(segments, duration, campaign, settings, cheap, strong, hooks=3) -> list
         escalate(strong, top, units, campaign, hooks)
         for c in top:
             c["score"] = weighted(c["scores"])
-    ranked.sort(key=lambda c: -c["score"])
     for c in ranked:
         c["hook"] = c["hooks"][0]
+        c["pattern_bonus"] = learned.bonus(c["hook"], c["end"] - c["start"]) if learned else 0.0
+        c["score"] = round(min(10.0, max(0.0, weighted(c["scores"]) + c["pattern_bonus"])), 3)
+    ranked.sort(key=lambda c: -c["score"])
     return ranked
