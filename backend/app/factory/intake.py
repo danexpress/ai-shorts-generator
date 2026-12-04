@@ -29,6 +29,7 @@ from ..media_probe import probe_source
 from ..models import Guidance, UploadRequest
 from ..store import Store, oid
 from .db_models import SourceFileRecord, WatchFolderRecord
+from .guard import budget_open
 
 logger = logging.getLogger(__name__)
 VIDEO_SUFFIXES = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
@@ -289,6 +290,8 @@ class Intake:
                 record = db.get(SourceFileRecord, record_id)
                 if store.active_job(user_id):
                     continue
+                if budget_open(db, self.settings, user_id, int(self.clock() * 1000), "ai"):
+                    continue  # today's AI budget is used up: it waits for tomorrow
                 project = db.get(ProjectRecord, project_id)
                 user = db.get(UserRecord, user_id)
                 if not project or project.status == "deleted" or not user:

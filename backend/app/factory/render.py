@@ -20,12 +20,14 @@ from ..captions.presets import FONTS_DIR, get_preset
 from ..captions.service import derive_chunks
 from ..db_models import ProjectRecord, UploadRecord
 from ..errors import ApiError
+from ..ops import alert
 from ..renderer import RendererUnavailable, RenderFailed
 from ..rendering import record_render
 from ..store import Store, oid
 from .backends import RenderTask, build_backend
 from .costs import record_cost
 from .db_models import VariantRecord
+from .guard import FAILURE_LIMIT, budget_open, pause_renders, renders_paused
 
 logger = logging.getLogger(__name__)
 LEASE_MS = 30 * 60_000
@@ -38,6 +40,7 @@ class RenderPool:
         self.backend = backend or build_backend(settings)
         self.campaigns = CampaignService(database, settings, clock)
         self.owner = oid("rpool")[:40]
+        self.failures, self.failures_lock = 0, threading.Lock()  # backend failures in a row
 
     def now(self):
         return int(self.clock() * 1000)
@@ -45,13 +48,20 @@ class RenderPool:
     def claim(self) -> str | None:
         now = self.now()
         with self.database.transaction() as db:
+            if renders_paused(db, now):
+                return None  # the failure breaker is open
+            waiting = (
+                VariantRecord.status.in_(("queued", "rendering")),
+                or_(VariantRecord.lease_until.is_(None), VariantRecord.lease_until <= now),
+                VariantRecord.attempts < MAX_ATTEMPTS,
+            )
+            blocked = []
+            if self.backend.name != "local":  # paid compute: respect each creator's cap
+                users = db.scalars(select(VariantRecord.user_id).where(*waiting).distinct())
+                blocked = [u for u in users if budget_open(db, self.settings, u, now, "gpu")]
             variant = db.scalar(
                 select(VariantRecord)
-                .where(
-                    VariantRecord.status.in_(("queued", "rendering")),
-                    or_(VariantRecord.lease_until.is_(None), VariantRecord.lease_until <= now),
-                    VariantRecord.attempts < MAX_ATTEMPTS,
-                )
+                .where(*waiting, VariantRecord.user_id.not_in(blocked))
                 .order_by(VariantRecord.created_at, VariantRecord.number)
                 .limit(1)
             )
@@ -148,7 +158,10 @@ class RenderPool:
         except (RenderFailed, RendererUnavailable, OSError) as exc:
             destination.unlink(missing_ok=True)
             logger.warning("Variant %s failed to render: %s", variant_id, exc)
+            self.backend_failed(str(exc) or type(exc).__name__)
             return self.fail(variant_id, str(exc) or "The render failed.")
+        with self.failures_lock:
+            self.failures = 0
         now = self.now()
         with self.database.transaction() as db:
             variant = db.get(VariantRecord, variant_id)
@@ -180,6 +193,16 @@ class RenderPool:
             record_cost(db, user_id, "render", result.kind, result.cost_usd, now, variant_id)
         return None
 
+    def backend_failed(self, message) -> None:
+        with self.failures_lock:
+            self.failures += 1
+            trip = self.failures >= FAILURE_LIMIT
+            if trip:
+                self.failures = 0
+        if trip:
+            with self.database.transaction() as db:
+                pause_renders(db, self.now(), message)
+
     def fail(self, variant_id, message, final=False) -> None:
         with self.database.transaction() as db:
             variant = db.get(VariantRecord, variant_id)
@@ -187,6 +210,13 @@ class RenderPool:
                 return
             retry = not final and variant.attempts < MAX_ATTEMPTS
             variant.status = "queued" if retry else "failed"
+            if not retry and not final:  # out of retries (compliance refusals are expected)
+                alert(
+                    "Factory variant failed to render",
+                    "error",
+                    variant=variant_id,
+                    user=variant.user_id,
+                )
             variant.error = (message or "The render failed.")[:500]
             variant.lease_owner = variant.lease_until = None
             variant.updated_at = self.now()

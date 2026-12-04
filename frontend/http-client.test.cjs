@@ -716,6 +716,29 @@ test('schedule: limits are saved explicitly, then planning, manual bundles and s
   assert.equal(JSON.stringify(calls[3]), JSON.stringify(['submission', 'sub_1', { status: 'submitted' }]));
 });
 
+test('ops: caps and resuming renders go through the API', async t => {
+  const calls = [];
+  const view = (ai, gpu) => ({ stages: [{ key: 'review_ready', label: 'Ready for review', count: 4 }], budget: { ai: { spent_usd: 1, cap_usd: ai, open: false }, gpu: { spent_usd: 0, cap_usd: gpu, open: false }, renders_paused_until: null },
+    cost_days: [], earnings: { days: 30, campaigns: [], total: { estimated_usd: 0, paid_usd: 0, estimated_for_paid_usd: 0, paid_vs_estimate: null } }, runner: null, alerts: [] });
+  const api = {
+    me: async () => session, listProjects: async () => [],
+    getFactoryOps: async () => { calls.push(['ops']); return view(5, 5); },
+    saveFactoryCaps: async (body) => { calls.push(['caps', body]); return view(body.dailyAiUsd ?? 5, body.dailyGpuUsd ?? 5); },
+    resumeRenders: async () => { calls.push(['resume']); return view(5, 5); },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.go('ops');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.state.ops.aiCap, '5');  // current caps prefill the fields
+  page.opsState({ aiCap: '2.5', gpuCap: '' });
+  await page.saveCaps();
+  assert.equal(page.state.ops.aiCap, '2.5');
+  await page.resumeRenders();
+  assert.equal(JSON.stringify(calls), JSON.stringify([['ops'], ['caps', { dailyAiUsd: 2.5, dailyGpuUsd: null }], ['resume']]));
+});
+
 test('report: timer, threshold and typed-in views go through the API', async t => {
   const calls = [];
   const report = { days: 7, campaigns: [{ campaign_id: 'cmp_1', campaign_name: 'Acme', hours: 2, posts: 1, views: 3000, estimated_usd: 6, paid_usd: null, earnings_per_hour: 3, earnings_basis: 'estimated', submission_approval_rate: null, review_approval_rate: 1, deprioritised: false }],

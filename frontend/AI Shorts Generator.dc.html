@@ -18,6 +18,7 @@
 <script src="./review-ui.js"></script>
 <script src="./schedule-ui.js"></script>
 <script src="./report-ui.js"></script>
+<script src="./ops-ui.js"></script>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -46,6 +47,7 @@ const CAMPAIGNS_EMPTY = () => ({ list: [], loaded: false, loading: false, error:
 const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', cpm: null, max_payout_per_clip: null, min_views: null, allowed_platforms: [], required_text: [], required_hashtags: [], required_mentions: [], required_links: [], disclosure_text: '', disclosure_placement: 'none', disclosure_seconds: 3, banned_styles: '', min_seconds: null, max_seconds: null, pre_approval: false, repost_limit: 1, status: 'draft', notes: '', brief: null });
 // Clip Factory: watched folders, sources, mined moments and variants.
 // Review queue: one card per moment; decided cards stay in the list so K can go back.
+const OPS_EMPTY = () => ({ data: null, loading: false, busy: false, error: null, aiCap: '', gpuCap: '' });
 const REPORT_EMPTY = () => ({ data: null, days: 7, loading: false, busy: false, error: null, timerCampaign: '', views: {}, threshold: '' });
 const SCHEDULE_EMPTY = () => ({ data: null, accounts: [], digest: null, loading: false, busy: false, error: null, limits: {}, limitsDirty: false, horizonDays: 3, planResult: null, bundle: null, liveUrls: {}, budgets: {} });
 const REVIEW_EMPTY = () => ({ campaignId: '', items: [], index: 0, loading: false, loaded: false, error: null, busy: false, mode: null, variantIndex: 0, muted: true, shownAt: 0, remaining: 0, reasons: {}, presets: [], stats: null, edit: { hookText: '', captionPreset: '' } });
@@ -89,7 +91,7 @@ class Component extends DCLogic {
     publishing: {loading:false, busy:false, error:null, copy:{}, selected:{}, settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}}, history:[], batch:null, creator:null, creatorError:null},
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
     autopost: AUTOPOST_EMPTY(),
-    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(),
+    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(), ops: OPS_EMPTY(),
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
     transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [], usageAi: null,
     np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
@@ -205,7 +207,7 @@ class Component extends DCLogic {
       publishing: {loading:false,busy:false,error:null,copy:{},selected:{},settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}},history:[],batch:null,creator:null,creatorError:null},
       social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
       autopost: AUTOPOST_EMPTY(),
-      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(),
+      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(), ops: OPS_EMPTY(),
       projects: [], projectId: null, project: null, status: null, uploading: false, uploadPct: 0,
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
       renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], usageAi: null, captionFiles: {},
@@ -278,6 +280,7 @@ class Component extends DCLogic {
     if (route === 'factory') { this.loadFactory(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
     if (route === 'review') { this.loadReview(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
     if (route === 'schedule') { this.loadSchedule(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
+    if (route === 'ops') this.loadOps();
     if (route === 'report') { this.loadReport(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
   }
   async loadSocialAccounts() {
@@ -450,6 +453,34 @@ class Component extends DCLogic {
     catch(e) { if(version===this.publishVersion&&!this.handleAuth(e)) this.setState(s=>({publishing:{...s.publishing,error:e.message}})); }
     finally { if(version===this.publishVersion) this.setState(s=>({publishing:{...s.publishing,busy:false}})); }
   }
+  // ---------- Ops: stages, spend vs caps, earnings, heartbeat, alerts ----------
+  opsState(patch) { this.setState(s => ({ ops: { ...s.ops, ...(typeof patch === 'function' ? patch(s.ops) : patch) } })); }
+  opsLoaded(data) {
+    this.opsState({ data, loading: false, aiCap: String(data.budget.ai.cap_usd), gpuCap: String(data.budget.gpu.cap_usd) });
+  }
+  async loadOps() {
+    const epoch = this.sessionRequest;
+    this.opsState({ loading: true, error: null });
+    try {
+      const data = await this.api.getFactoryOps();
+      if (epoch === this.sessionRequest && !this.disposed) this.opsLoaded(data);
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.opsState({ loading: false, error: e.message }); }
+  }
+  async opsCall(call) {
+    if (this.state.ops.busy) return;
+    const epoch = this.sessionRequest;
+    this.opsState({ busy: true, error: null });
+    try { const data = await call(); if (epoch === this.sessionRequest && !this.disposed) this.opsLoaded(data); }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.opsState({ error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.opsState({ busy: false }); }
+  }
+  saveCaps() {
+    const { aiCap, gpuCap } = this.state.ops;
+    const num = v => (v === '' ? null : Number(v));
+    return this.opsCall(() => this.api.saveFactoryCaps({ dailyAiUsd: num(aiCap), dailyGpuUsd: num(gpuCap) }));
+  }
+  resumeRenders() { return this.opsCall(() => this.api.resumeRenders()); }
+
   // ---------- Report: earnings per hour, what gets views, timer, views entry ----------
   reportState(patch) { this.setState(s => ({ report: { ...s.report, ...(typeof patch === 'function' ? patch(s.report) : patch) } })); }
   async reportCall(call) {
@@ -1722,11 +1753,12 @@ class Component extends DCLogic {
       testSummary: tr.length ? (tr.length - failed) + ' passed · ' + failed + ' failed · ' + tr.length + ' of ' + total + ' run' : total + ' tests against the mock backend and HTTP client. Each test builds its own isolated backend with a fake clock.',
       toast: s.toast,
     };
-    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', factory: 'Clip Factory', review: 'Review', schedule: 'Schedule', report: 'Report', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
+    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', factory: 'Clip Factory', review: 'Review', schedule: 'Schedule', report: 'Report', ops: 'Ops', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
     Object.assign(values, {
       publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), selectPublishAccount: (p,id) => this.selectPublishAccount(p,id), publishAccountId: p => this.publishAccount(p)?.id, generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
       story: this.storyView(),
       publishBack: () => (s.result?.fromAutopost ? this.go('autopost') : s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
+      ops: s.ops, loadOps: () => this.loadOps(), setOpsCap: (key, value) => this.opsState({ [key]: value }), saveCaps: () => this.saveCaps(), resumeRenders: () => this.resumeRenders(),
       report: s.report, loadReport: () => this.loadReport(), setReportDays: days => { this.reportState({ days: Number(days) }); setTimeout(() => this.loadReport(), 0); },
       setTimerCampaign: id => this.reportState({ timerCampaign: id }), startTimer: () => this.startTimer(), stopTimer: () => this.stopTimer(),
       setViews: (id, value) => this.reportState(x => ({ views: { ...x.views, [id]: value } })), saveViews: id => this.saveViews(id),

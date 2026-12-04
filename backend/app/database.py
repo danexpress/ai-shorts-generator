@@ -90,6 +90,7 @@ class Database:
                 ("review_status", "VARCHAR(20)"),
             ],
             "moments": [("review_status", "VARCHAR(20)")],
+            "factory_preferences": [("daily_ai_cap_usd", "FLOAT"), ("daily_gpu_cap_usd", "FLOAT")],
             "campaigns": [
                 ("budget_remaining_usd", "FLOAT"),
                 ("budget_alert_below_usd", "FLOAT"),

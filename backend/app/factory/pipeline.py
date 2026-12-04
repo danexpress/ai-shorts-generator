@@ -17,6 +17,7 @@ from ..campaigns.gate import campaign_view
 from ..db_models import ProjectRecord, TranscriptRecord
 from ..llm import LLMUnavailable
 from ..llm_openai import build_llm
+from ..ops import alert
 from ..store import oid
 from .costs import record_cost
 from .db_models import MomentRecord, SourceFileRecord, VariantRecord
@@ -70,6 +71,13 @@ def mine_job(worker, job_id) -> None:
         )
     except (MiningFailed, LLMUnavailable) as exc:
         logger.warning("Moment mining failed for job %s: %s", job_id, exc)
+        alert(
+            "Factory mining failed",
+            "error",
+            job=job_id,
+            project=project_id,
+            error=type(exc).__name__,
+        )
         return worker.fail(job_id, "analyzing", "ANALYSIS_FAILED")
     finally:
         record_mining_cost(worker, user_id, project_id, cheap, strong)

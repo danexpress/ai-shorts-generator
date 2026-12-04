@@ -18,7 +18,7 @@ ENV_FILE := $(if $(wildcard $(BACKEND_DIR)/.env),--env-file .env)
 help:
 	@echo "make run      Start the backend (auto-reload) and the video processing worker"
 	@echo "make worker   Run the social publishing worker (same environment as backend)"
-	@echo "make factory  Run Clip Factory: intake, transcription, mining and renders"
+	@echo "make factory  Run Clip Factory overnight (intake, mining, renders, QA) until UNTIL=07:00"
 	@echo "make install  Install backend dependencies (EXTRAS=\"--extra kokoro\" by default)"
 	@echo "make frontend Serve the frontend at http://localhost:$(FRONTEND_PORT) (run in a second terminal)"
 	@echo "make test     Run backend tests"
@@ -28,8 +28,11 @@ help:
 	@echo "Override server settings: make run HOST=127.0.0.1 PORT=8001"
 
 # Clip Factory: watched folders -> transcription -> moment mining -> variant renders.
+# Overnight by default: stops at UNTIL (machine time) and prints the morning summary.
+# `make factory UNTIL=` runs without stopping.
+UNTIL ?= 07:00
 factory:
-	cd "$(BACKEND_DIR)" && $(UV) run --locked $(ENV_FILE) python -m app.factory
+	cd "$(BACKEND_DIR)" && $(UV) run --locked $(ENV_FILE) python -m app.factory --until "$(UNTIL)"
 
 # Social publishing worker. (Video processing runs with `make run`.)
 worker:

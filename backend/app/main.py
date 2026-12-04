@@ -16,6 +16,7 @@ from .config import Settings
 from .database import Database
 from .db_models import DatabaseState, UserRecord
 from .errors import ApiError, error_response
+from .factory.dashboard import OpsService
 from .factory.learning import LearningService
 from .factory.metrics import MetricsService
 from .factory.review import ReviewService
@@ -24,6 +25,7 @@ from .factory.service import FactoryService
 from .google_auth import GoogleOIDC
 from .media_probe import probe_source
 from .models import ErrorResponse
+from .ops import init_alerts
 from .retention import start_retention
 from .routers import (
     analysis,
@@ -66,6 +68,7 @@ def create_app(
     story_model=None,
 ) -> FastAPI:
     settings = settings or Settings()
+    init_alerts(settings, "api")  # Sentry, only when SENTRY_DSN is set
     owns_database = database is None
     database = database or Database(settings.database_url)
 
@@ -134,6 +137,7 @@ def create_app(
         database, settings, app.state.social_publishing, app.state.campaigns, clock
     )
     app.state.learning = LearningService(database, clock)
+    app.state.ops = OpsService(database, settings, clock)
     app.state.metrics = MetricsService(database, app.state.social_accounts, clock)
     app.state.social_autopost = AutopostService(
         database, app.state.social_publishing, app.state.social_copy, clock

@@ -267,6 +267,9 @@ class FactoryPreferencesRecord(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
     # Campaigns earning less per tracked hour than this are deprioritised (null = off).
     min_earnings_per_hour: Mapped[float | None] = mapped_column(Float)
+    # Daily spending caps (UTC day); null = the FACTORY_DAILY_*_USD defaults.
+    daily_ai_cap_usd: Mapped[float | None] = mapped_column(Float)
+    daily_gpu_cap_usd: Mapped[float | None] = mapped_column(Float)
     updated_at: Mapped[int] = mapped_column(BigInteger)
 
 
@@ -284,3 +287,35 @@ class PatternWeightRecord(Base):
     avg_views: Mapped[float] = mapped_column(Float)
     lift: Mapped[float] = mapped_column(Float)  # avg_views / overall average
     updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class OpsEventRecord(Base):
+    """Something the factory stopped for or failed at: budget breakers, render pauses,
+    crashes. Shown on the ops dashboard; also deduplicates alerts."""
+
+    __tablename__ = "ops_events"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(
+        String(30)
+    )  # budget_ai | budget_gpu | renders_paused | failure | crash
+    day: Mapped[str] = mapped_column(String(10))
+    message: Mapped[str] = mapped_column(String(500))
+    until: Mapped[int | None] = mapped_column(BigInteger)  # pauses: when work resumes
+    created_at: Mapped[int] = mapped_column(BigInteger, index=True)
+    resolved_at: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class FactoryRunRecord(Base):
+    """One `make factory` process: its heartbeat for the dashboard."""
+
+    __tablename__ = "factory_runs"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    started_at: Mapped[int] = mapped_column(BigInteger, index=True)
+    last_pass_at: Mapped[int | None] = mapped_column(BigInteger)
+    passes: Mapped[int] = mapped_column(Integer, default=0)
+    stop_at: Mapped[int | None] = mapped_column(BigInteger)
+    stopped_at: Mapped[int | None] = mapped_column(BigInteger)
+    last_error: Mapped[str | None] = mapped_column(String(500))

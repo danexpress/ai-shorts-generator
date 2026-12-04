@@ -4457,6 +4457,96 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
       security:
       - bearerAuth: []
+  /v1/factory/ops:
+    get:
+      tags:
+      - Clip Factory
+      summary: Ops
+      description: Clips in each stage, today's spend against the caps, earnings, heartbeat, alerts.
+      operationId: getFactoryOps
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/ops/caps:
+    put:
+      tags:
+      - Clip Factory
+      summary: Save Caps
+      description: Daily AI and GPU spending caps (empty = the server defaults).
+      operationId: saveFactoryCaps
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CapsBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
+  /v1/factory/ops/resume-renders:
+    post:
+      tags:
+      - Clip Factory
+      summary: Resume
+      description: Resume renders paused after repeated failures, before the pause runs out.
+      operationId: resumeRenders
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
 components:
   securitySchemes:
     bearerAuth:
@@ -10000,6 +10090,65 @@ components:
       - views
       - estimated_earnings_usd
       title: ViewsResult
+    CapsBody:
+      properties:
+        dailyAiUsd:
+          title: Dailyaiusd
+          type: number
+          maximum: 10000.0
+          minimum: 0.0
+          nullable: true
+        dailyGpuUsd:
+          title: Dailygpuusd
+          type: number
+          maximum: 10000.0
+          minimum: 0.0
+          nullable: true
+      additionalProperties: false
+      type: object
+      title: CapsBody
+    OpsView:
+      properties:
+        stages:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Stages
+        budget:
+          additionalProperties: true
+          type: object
+          title: Budget
+        cost_days:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Cost Days
+        earnings:
+          additionalProperties: true
+          type: object
+          title: Earnings
+        runner:
+          title: Runner
+          additionalProperties: true
+          type: object
+          nullable: true
+        alerts:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Alerts
+      type: object
+      required:
+      - stages
+      - budget
+      - cost_days
+      - earnings
+      - runner
+      - alerts
+      title: OpsView
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

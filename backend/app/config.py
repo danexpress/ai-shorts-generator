@@ -147,6 +147,16 @@ class Settings:
     factory_variants: int = field(
         default_factory=lambda: max(1, int(os.environ.get("FACTORY_VARIANTS", "3")))
     )
+    # Daily spending caps per creator (UTC day): mining AI and render compute (HF Jobs
+    # GPU/CPU). At the cap the breaker opens: no new mining or paid renders until tomorrow.
+    factory_daily_ai_usd: float = field(
+        default_factory=lambda: max(0.0, float(os.environ.get("FACTORY_DAILY_AI_USD", "5") or 0))
+    )
+    factory_daily_gpu_usd: float = field(
+        default_factory=lambda: max(0.0, float(os.environ.get("FACTORY_DAILY_GPU_USD", "5") or 0))
+    )
+    # Error alerts (Sentry). Empty: alerts are only logged.
+    sentry_dsn: str = field(default_factory=lambda: os.environ.get("SENTRY_DSN", "").strip())
     render_concurrency: int = field(
         default_factory=lambda: max(1, int(os.environ.get("RENDER_CONCURRENCY", "2")))
     )

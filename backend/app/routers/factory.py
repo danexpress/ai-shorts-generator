@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Request
 
+from ..factory.dashboard import CapsBody, OpsView
 from ..factory.learning import PreferencesBody, ReportView, TimerStart, TimerView, ViewsEntry
 from ..factory.metrics import ViewsResult
 from ..factory.review import (
@@ -203,3 +204,24 @@ def report(request: Request, user: SocialUser, days: int = 7):
 def preferences(body: PreferencesBody, request: Request, user: SocialUser):
     """The earnings-per-hour threshold below which campaigns are deprioritised."""
     return request.app.state.learning.set_preferences(user, body)
+
+
+# ---------- ops ----------
+
+
+@router.get("/ops", response_model=OpsView, operation_id="getFactoryOps")
+def ops(request: Request, user: SocialUser):
+    """Clips in each stage, today's spend against the caps, earnings, heartbeat, alerts."""
+    return request.app.state.ops.view(user)
+
+
+@router.put("/ops/caps", response_model=OpsView, operation_id="saveFactoryCaps")
+def save_caps(body: CapsBody, request: Request, user: SocialUser):
+    """Daily AI and GPU spending caps (empty = the server defaults)."""
+    return request.app.state.ops.set_caps(user, body)
+
+
+@router.post("/ops/resume-renders", response_model=OpsView, operation_id="resumeRenders")
+def resume(request: Request, user: SocialUser):
+    """Resume renders paused after repeated failures, before the pause runs out."""
+    return request.app.state.ops.resume(user)
