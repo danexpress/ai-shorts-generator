@@ -16,14 +16,17 @@ from ..config import Settings
 from ..database import Database
 from ..db_models import ProjectRecord, UserRecord
 from ..errors import ApiError
+from ..startup import check_startup
 from ..store import oid
 from .accounts import AccountService, event, safe_error
 from .adapters import publishers
 from .adapters.base import ProviderError
+from .autopost import AutopostService
 from .config import SocialSettings
-from .copy import owned_render
+from .copy import CopyService, SocialCopyGenerator, StructuredCopyModel, owned_render
 from .db_models import ProviderQuotaUsage, PublishBatch, PublishJob, SocialAccount
 from .http import ProviderHTTP
+from .publishing import PublishingService
 from .thumbnail import cover_image
 from .video import inspect_video
 
@@ -395,9 +398,17 @@ def main():
     settings, social = Settings(), SocialSettings()
     database = Database(settings.database_url)
     database.initialize()
+    check_startup(database, settings)
     http = ProviderHTTP()
     accounts = AccountService(database, social, time.time, publishers(social, http))
     worker = PublishWorker(database, settings, accounts)
+    copy = CopyService(
+        database, social, time.time, SocialCopyGenerator(StructuredCopyModel(social))
+    )
+    planner = AutopostService(
+        database, PublishingService(database, settings, accounts, time.time), copy, time.time
+    )
+    next_plan = 0.0
     running = True
 
     def stop(*args):
@@ -408,7 +419,17 @@ def main():
     signal.signal(signal.SIGINT, stop)
     try:
         while running:
-            if not worker.run_once():
+            busy = worker.run_once()
+            if time.monotonic() >= next_plan:  # auto-posting queue: copy, then hand-off
+                try:
+                    if planner.run_once():
+                        busy = True
+                    else:
+                        next_plan = time.monotonic() + 15
+                except Exception:  # a planner bug must not stop publishing
+                    logger.exception("autopost planner failed")
+                    next_plan = time.monotonic() + 60
+            if not busy:
                 time.sleep(1)
     finally:
         http.close()

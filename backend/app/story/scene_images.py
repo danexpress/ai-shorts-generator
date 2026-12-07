@@ -59,6 +59,44 @@ def image_path(settings, key: dict) -> Path:
     return cache.file_path(settings.media_dir, "images", key, ".png")
 
 
+def scene_seed(story_id: str, variant: int, scene: dict) -> int:
+    """Stable per scene id (not position), so reordering keeps every picture; a new
+    take of a scene (Regenerate) rolls a new seed for that scene only."""
+    seed = base_seed(story_id, variant) + (scene["id"] - 1) * 7919
+    return (seed + scene.get("take", 0) * 104729) % 2**31
+
+
+def scene_picture(provider: ImageProvider, settings, story_id, variant, scene, genre_id):
+    """Draw (or reuse) one scene's picture: (path, entry for the images document)."""
+    prompt = scene_prompt(scene, genre_id)
+    seed = scene_seed(story_id, variant, scene)
+    key = image_key(provider, prompt, seed)
+    path = image_path(settings, key)
+    seconds, cached = 0.0, True
+    if path.is_file():
+        cache.touch(path)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as work:
+            draft = Path(work) / "scene.png"
+            begun = time.monotonic()
+            provider.generate(prompt, seed, draft)
+            seconds = time.monotonic() - begun
+            if not draft.is_file() or draft.stat().st_size == 0:
+                raise ImageFailed("The image provider returned an empty picture.")
+            draft.replace(path)
+        cached = False
+    entry = {
+        "id": scene["id"],
+        "prompt": prompt,
+        "seed": seed,
+        "key": cache.digest(key),
+        "cached": cached,
+        "seconds": round(seconds, 3),
+    }
+    return path, entry
+
+
 def generate_scene_images(
     script: dict,
     genre_id: str,
@@ -70,38 +108,11 @@ def generate_scene_images(
 ) -> dict:
     """Draw (or reuse) every scene's picture. Returns the images document."""
     started = time.monotonic()
-    seed0 = base_seed(story_id, variant)
     scenes, drawn = [], 0
     for index, scene in enumerate(script["scenes"]):
-        prompt = scene_prompt(scene, genre_id)
-        seed = (seed0 + index * 7919) % 2**31
-        key = image_key(provider, prompt, seed)
-        path = image_path(settings, key)
-        if path.is_file():
-            cache.touch(path)
-            seconds, cached = 0.0, True
-        else:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=path.parent) as work:
-                draft = Path(work) / "scene.png"
-                begun = time.monotonic()
-                provider.generate(prompt, seed, draft)
-                seconds = time.monotonic() - begun
-                if not draft.is_file() or draft.stat().st_size == 0:
-                    raise ImageFailed("The image provider returned an empty picture.")
-                draft.replace(path)
-            cached = False
-            drawn += 1
-        scenes.append(
-            {
-                "id": scene["id"],
-                "prompt": prompt,
-                "seed": seed,
-                "key": cache.digest(key),
-                "cached": cached,
-                "seconds": round(seconds, 3),
-            }
-        )
+        _path, entry = scene_picture(provider, settings, story_id, variant, scene, genre_id)
+        scenes.append(entry)
+        drawn += not entry["cached"]
         if on_progress:
             on_progress((index + 1) / len(script["scenes"]))
     cost = drawn * provider.cost_per_image

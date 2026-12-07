@@ -13,11 +13,12 @@ FRONTEND_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))frontend
 # backend/.env configures the servers when present. Tests deliberately don't load it.
 ENV_FILE := $(if $(wildcard $(BACKEND_DIR)/.env),--env-file .env)
 
-.PHONY: help install run frontend test test-frontend lint format worker
+.PHONY: help install run frontend test test-frontend lint format worker factory
 
 help:
 	@echo "make run      Start the backend (auto-reload) and the video processing worker"
 	@echo "make worker   Run the social publishing worker (same environment as backend)"
+	@echo "make factory  Run Clip Factory overnight (intake, mining, renders, QA) until UNTIL=07:00"
 	@echo "make install  Install backend dependencies (EXTRAS=\"--extra kokoro\" by default)"
 	@echo "make frontend Serve the frontend at http://localhost:$(FRONTEND_PORT) (run in a second terminal)"
 	@echo "make test     Run backend tests"
@@ -25,6 +26,13 @@ help:
 	@echo "make lint     Check code style and formatting"
 	@echo "make format   Format backend code and tests"
 	@echo "Override server settings: make run HOST=127.0.0.1 PORT=8001"
+
+# Clip Factory: watched folders -> transcription -> moment mining -> variant renders.
+# Overnight by default: stops at UNTIL (machine time) and prints the morning summary.
+# `make factory UNTIL=` runs without stopping.
+UNTIL ?= 07:00
+factory:
+	cd "$(BACKEND_DIR)" && $(UV) run --locked $(ENV_FILE) python -m app.factory --until "$(UNTIL)"
 
 # Social publishing worker. (Video processing runs with `make run`.)
 worker:
@@ -44,7 +52,7 @@ run:
 
 frontend:
 	@echo "Open http://localhost:$(FRONTEND_PORT)"
-	cd "$(BACKEND_DIR)" && $(UV) run --locked python -m http.server "$(FRONTEND_PORT)" --bind 127.0.0.1 --directory "$(FRONTEND_DIR)"
+	cd "$(BACKEND_DIR)" && $(UV) run --locked python scripts/serve_frontend.py "$(FRONTEND_PORT)" "$(FRONTEND_DIR)"
 
 test:
 	cd "$(BACKEND_DIR)" && $(UV) run --locked pytest -q

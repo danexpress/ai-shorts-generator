@@ -15,7 +15,7 @@
         h(
           "p",
           { className: "muted" },
-          "Connect the accounts where you want to share your Shorts.",
+          "Connect the accounts where you want to share your Shorts. You can connect several accounts per platform.",
         ),
       ),
       h(
@@ -25,11 +25,7 @@
       ),
       h(
         "button",
-        {
-          className: "btn",
-          disabled: s.loading || s.busy,
-          onClick: v.loadSocialAccounts,
-        },
+        { className: "btn", disabled: s.loading || s.busy, onClick: v.loadSocialAccounts },
         "Refresh connections",
       ),
       s.error &&
@@ -37,72 +33,60 @@
           "div",
           { className: "error-box", role: "alert" },
           s.error,
-          h(
-            "button",
-            { className: "btn", onClick: v.loadSocialAccounts },
-            "Try again",
-          ),
+          h("button", { className: "btn", onClick: v.loadSocialAccounts }, "Try again"),
         ),
       s.loading && h("p", { role: "status" }, "Loading connections…"),
       (s.platforms || []).map((p) => {
-        const a = (s.accounts || []).find((a) => a.platform === p.platform);
+        const accounts = (s.accounts || []).filter((a) => a.platform === p.platform);
         return h(
           "section",
           { className: "panel pad stack", key: p.platform },
-          h(
-            "div",
-            { className: "row between" },
-            h("h2", null, names[p.platform]),
-            a &&
-              h(
-                "span",
-                { className: "badge" },
-                a.status === "connected" ? "Connected" : "Reconnect required",
-              ),
-          ),
-          a &&
+          h("h2", null, names[p.platform]),
+          accounts.map((a) =>
             h(
               "div",
-              { className: "row" },
-              a.avatar_url &&
-                h("img", {
-                  src: a.avatar_url,
-                  alt: "",
-                  className: "avatar",
-                  referrerPolicy: "no-referrer",
-                }),
+              { key: a.id, className: "stack social-account" },
               h(
                 "div",
-                null,
-                h("strong", null, a.account_name),
-                a.username && h("p", { className: "small muted" }, a.username),
+                { className: "row between" },
+                h(
+                  "div",
+                  { className: "row" },
+                  a.avatar_url &&
+                    h("img", { src: a.avatar_url, alt: "", className: "avatar", referrerPolicy: "no-referrer" }),
+                  h(
+                    "div",
+                    null,
+                    h("strong", null, a.label || a.account_name),
+                    h("p", { className: "small muted" }, [a.label ? a.account_name : null, a.username].filter(Boolean).join(" · ")),
+                  ),
+                ),
+                h("span", { className: "badge" }, a.status === "connected" ? "Connected" : "Reconnect required"),
+              ),
+              h(
+                "div",
+                { className: "row wrap" },
+                h("input", {
+                  defaultValue: a.label || "",
+                  placeholder: "Label, e.g. Clips account",
+                  "aria-label": `Label for ${a.account_name}`,
+                  maxLength: 80,
+                  onBlur: (e) => e.target.value !== (a.label || "") && v.labelSocial(p.platform, a.id, e.target.value),
+                }),
+                a.status !== "connected" &&
+                  h("button", { className: "btn sm primary", disabled: !p.enabled || s.busy, onClick: () => v.connectSocial(p.platform) }, "Reconnect"),
+                h("button", { className: "btn sm", disabled: s.busy, onClick: () => v.disconnectSocial(p.platform, a.id) }, "Disconnect"),
               ),
             ),
+          ),
           p.notice && h("p", { className: "small muted" }, p.notice),
           h(
-            "div",
-            { className: "row" },
-            (!a || a.status !== "connected") &&
-              h(
-                "button",
-                {
-                  className: "btn primary",
-                  disabled: !p.enabled || s.busy,
-                  onClick: () => v.connectSocial(p.platform),
-                },
-                `${a ? "Reconnect" : "Connect"} ${names[p.platform]}`,
-              ),
-            a &&
-              h(
-                "button",
-                {
-                  className: "btn",
-                  disabled: s.busy,
-                  onClick: () => v.disconnectSocial(p.platform),
-                },
-                "Disconnect",
-              ),
+            "button",
+            { className: accounts.length ? "btn" : "btn primary", disabled: !p.enabled || s.busy, onClick: () => v.connectSocial(p.platform) },
+            accounts.length ? `Connect another ${names[p.platform]} account` : `Connect ${names[p.platform]}`,
           ),
+          accounts.length > 0 &&
+            h("p", { className: "small muted" }, "To add another account, sign out of this one on the platform first, or the same account reconnects."),
         );
       }),
     );
@@ -364,7 +348,7 @@
       h(
         "button",
         { className: "btn ghost mb-5", onClick: v.publishBack },
-        v.result?.storyId ? "Back to your story" : "Back to your Short",
+        v.result?.fromAutopost ? "Back to posting queue" : v.result?.storyId ? "Back to your story" : "Back to your Short",
       ),
       h(root.ShortsUI.PageHeader, {
         title: active
@@ -463,9 +447,12 @@
                       ),
                     ),
                     remaining.map((p) => {
-                      const account = (social.accounts || []).find(
+                      const choices = (social.accounts || []).filter(
                           (a) => a.platform === p.platform,
                         ),
+                        account =
+                          choices.find((a) => a.id === v.publishAccountId(p.platform)) ||
+                          choices[0],
                         already = existing.some(
                           (j) => j.platform === p.platform,
                         ),
@@ -500,11 +487,25 @@
                               already
                                 ? "See publishing status below"
                                 : account
-                                  ? account.account_name
+                                  ? account.label || account.account_name
                                   : "No account connected",
                             ),
                           ),
                         ),
+                        choices.length > 1 &&
+                          !already &&
+                          h(
+                            "select",
+                            {
+                              value: account.id,
+                              disabled: busy,
+                              "aria-label": `${names[p.platform]} account`,
+                              onChange: (e) => v.selectPublishAccount(p.platform, e.target.value),
+                            },
+                            choices.map((a) =>
+                              h("option", { key: a.id, value: a.id }, a.label || a.account_name),
+                            ),
+                          ),
                         (!account || account.status !== "connected") &&
                           h(
                             "button",
@@ -896,5 +897,382 @@
       ),
     );
   }
-  root.ShortsSocialUI = { SocialAccounts, Publish, PublishingHistory };
+
+  /* ---------- Auto-posting queue ---------- */
+  const TIKTOK_PRIVACY = {
+    PUBLIC_TO_EVERYONE: "Everyone",
+    MUTUAL_FOLLOW_FRIENDS: "Friends",
+    FOLLOWER_OF_CREATOR: "Followers",
+    SELF_ONLY: "Only me",
+  };
+  function autopostStatus(item) {
+    if (item.status === "failed") return ["Failed", "failed"];
+    if (item.status === "queued")
+      return item.copy_ready ? ["Ready", "ready"] : ["Writing captions…", "busy"];
+    const jobs = item.batch?.jobs || [];
+    if (!jobs.length) return ["Canceled", "done"];
+    if (jobs.every((j) => j.status === "published")) return ["Posted", "done"];
+    if (jobs.some((j) => j.status === "failed")) return ["Needs attention", "failed"];
+    if (jobs.every((j) => j.status === "scheduled")) return ["Scheduled", "ready"];
+    return ["Posting…", "busy"];
+  }
+  function check(label, checked, onChange, disabled, key) {
+    return h(
+      "label",
+      { className: "check-row", key },
+      h("input", {
+        type: "checkbox",
+        checked: !!checked,
+        disabled,
+        onChange: (e) => onChange(e.target.checked),
+      }),
+      h("span", null, label),
+    );
+  }
+  function AutopostSettings({ v }) {
+    const a = v.autopost,
+      f = a.form,
+      social = v.social || {},
+      busy = a.busy;
+    const order = Object.keys(names);
+    const connected = (p) =>
+      (social.accounts || []).some((x) => x.platform === p && x.status === "connected");
+    const privateOnly = (social.platforms || []).find((p) => p.platform === "youtube")?.private_only;
+    const privacyOptions = a.creator?.privacy_options?.length
+      ? a.creator.privacy_options
+      : Object.keys(TIKTOK_PRIVACY);
+    const setPlatform = (p, on) =>
+      v.editAutopost({
+        platforms: on
+          ? [...f.platforms, p].sort((x, y) => order.indexOf(x) - order.indexOf(y))
+          : f.platforms.filter((x) => x !== p),
+      });
+    const yt = (patch) => v.editAutopost({ youtube: { ...f.youtube, ...patch } });
+    const tt = (patch) => v.editAutopost({ tiktok: { ...f.tiktok, ...patch } });
+    const tiktokMissing = f.platforms.includes("tiktok") && (!f.tiktok.privacy || !f.tiktok.consent);
+    return h(
+      "section",
+      { className: "panel pad stack", "aria-labelledby": "autopost-settings" },
+      h("h2", { id: "autopost-settings" }, "Posting times"),
+      h(
+        "p",
+        { className: "small muted" },
+        "Each queued Short takes the next free time. Changes apply to Shorts not yet handed to the platforms; queued times stay as they are.",
+      ),
+      h(
+        "div",
+        { className: "row wrap" },
+        f.slots.map((slot, i) =>
+          h(
+            "div",
+            { className: "row", key: i },
+            h("input", {
+              type: "time",
+              value: slot,
+              disabled: busy,
+              "aria-label": `Posting time ${i + 1}`,
+              onChange: (e) =>
+                v.editAutopost({ slots: f.slots.map((x, j) => (j === i ? e.target.value : x)) }),
+            }),
+            f.slots.length > 1 &&
+              h(
+                "button",
+                {
+                  className: "btn sm ghost",
+                  disabled: busy,
+                  "aria-label": `Remove ${slot}`,
+                  onClick: () => v.editAutopost({ slots: f.slots.filter((_, j) => j !== i) }),
+                },
+                "×",
+              ),
+          ),
+        ),
+        f.slots.length < 12 &&
+          h(
+            "button",
+            {
+              className: "btn sm",
+              disabled: busy,
+              onClick: () => v.editAutopost({ slots: [...f.slots, "12:00"] }),
+            },
+            "Add a time",
+          ),
+      ),
+      h(
+        "label",
+        { className: "field" },
+        h("span", { className: "field-label" }, "Time zone"),
+        h("input", {
+          value: f.timezone,
+          disabled: busy,
+          onChange: (e) => v.editAutopost({ timezone: e.target.value.trim() }),
+        }),
+        h("span", { className: "small muted" }, "An IANA name, for example America/New_York."),
+      ),
+      h("h3", null, "Post to"),
+      order
+        .filter((p) => (social.platforms || []).some((x) => x.platform === p && x.enabled))
+        .map((p) =>
+          check(
+            names[p] + (connected(p) ? "" : " (not connected)"),
+            f.platforms.includes(p),
+            (on) => setPlatform(p, on),
+            busy || (!connected(p) && !f.platforms.includes(p)),
+            p,
+          ),
+        ),
+      !(social.accounts || []).length &&
+        h(
+          "button",
+          { className: "btn sm", onClick: () => v.navigate("socialAccounts") },
+          "Connect accounts",
+        ),
+      f.platforms.includes("youtube") &&
+        h(
+          "div",
+          { className: "panel pad stack" },
+          h("h3", null, "YouTube"),
+          h(
+            "label",
+            { className: "field" },
+            h("span", { className: "field-label" }, "Visibility"),
+            h(
+              "select",
+              { value: f.youtube.visibility, disabled: busy, onChange: (e) => yt({ visibility: e.target.value }) },
+              ["public", "unlisted", "private"].map((o) =>
+                h(
+                  "option",
+                  { key: o, value: o, disabled: o !== "private" && privateOnly },
+                  o[0].toUpperCase() + o.slice(1),
+                ),
+              ),
+            ),
+            privateOnly &&
+              h(
+                "span",
+                { className: "small muted" },
+                "Until Google audits this app, YouTube keeps its uploads private.",
+              ),
+          ),
+          check("These videos are made for kids", f.youtube.made_for_kids, (on) => yt({ made_for_kids: on }), busy),
+          check(
+            "They contain realistic altered or synthetic content",
+            f.youtube.contains_synthetic_media,
+            (on) => yt({ contains_synthetic_media: on }),
+            busy,
+          ),
+        ),
+      f.platforms.includes("tiktok") &&
+        h(
+          "div",
+          { className: "panel pad stack" },
+          h("h3", null, "TikTok"),
+          h(
+            "label",
+            { className: "field" },
+            h("span", { className: "field-label" }, "Who can see these posts"),
+            h(
+              "select",
+              { value: f.tiktok.privacy, disabled: busy, onChange: (e) => tt({ privacy: e.target.value }) },
+              h("option", { value: "", disabled: true }, "Choose…"),
+              privacyOptions.map((o) => h("option", { key: o, value: o }, TIKTOK_PRIVACY[o] || o)),
+            ),
+          ),
+          check("Allow comments", f.tiktok.allow_comment, (on) => tt({ allow_comment: on }), busy || a.creator?.comment_disabled),
+          check("Allow Duet", f.tiktok.allow_duet, (on) => tt({ allow_duet: on }), busy || a.creator?.duet_disabled),
+          check("Allow Stitch", f.tiktok.allow_stitch, (on) => tt({ allow_stitch: on }), busy || a.creator?.stitch_disabled),
+          check("Label as AI-generated content", f.tiktok.is_aigc, (on) => tt({ is_aigc: on }), busy),
+          check(
+            "I agree to TikTok's Music Usage Confirmation for every auto-posted Short",
+            f.tiktok.consent,
+            (on) => tt({ consent: on }),
+            busy,
+          ),
+        ),
+      f.platforms.includes("x") &&
+        h("p", { className: "small muted" }, "X posts use the AI-written post text. Each X post is a paid API call."),
+      h(
+        "div",
+        { className: "row" },
+        h(
+          "button",
+          {
+            className: "btn primary",
+            disabled: busy || !a.dirty || !f.slots.length || !f.platforms.length || tiktokMissing,
+            onClick: v.saveAutopostSettings,
+          },
+          busy ? "Saving…" : "Save posting settings",
+        ),
+        tiktokMissing &&
+          h("span", { className: "small muted" }, "Choose TikTok visibility and agree to its terms."),
+      ),
+    );
+  }
+  function AutopostQueue({ v }) {
+    const a = v.autopost,
+      items = a.data?.items || [];
+    const button = (label, onClick, ghost) =>
+      h("button", { className: "btn sm" + (ghost ? " ghost" : ""), disabled: a.busy, onClick }, label);
+    return h(
+      "section",
+      { className: "panel pad stack", "aria-labelledby": "autopost-queue" },
+      h("h2", { id: "autopost-queue" }, "Queue"),
+      !items.length &&
+        h("p", { className: "muted" }, "Nothing queued. Pick Shorts below to fill your posting times."),
+      items.map((item) => {
+        const [label, tone] = autopostStatus(item);
+        const jobs = item.batch?.jobs || [];
+        const removable =
+          item.status !== "scheduled" ||
+          jobs.every((j) => ["scheduled", "published", "failed"].includes(j.status));
+        const finished = jobs.length > 0 && jobs.every((j) => j.status !== "scheduled");
+        return h(
+          "div",
+          { key: item.id, className: "social-job" },
+          h(
+            "div",
+            { className: "stack" },
+            h("strong", null, item.title),
+            h(
+              "p",
+              { className: "small muted" },
+              new Date(item.batch?.scheduled_at || item.slot_at).toLocaleString([], {
+                weekday: "short",
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              }),
+            ),
+          ),
+          h(
+            "div",
+            { className: "stack" },
+            h("span", { className: "badge", role: tone === "busy" ? "status" : undefined }, label),
+            item.error_message_safe &&
+              h("p", { className: "small muted" }, item.error_message_safe),
+            jobs.map((j) =>
+              h(
+                "p",
+                { key: j.id, className: "small" },
+                names[j.platform] + ": ",
+                j.platform_post_url
+                  ? h("a", { href: j.platform_post_url, target: "_blank", rel: "noopener noreferrer" }, "View post")
+                  : j.status === "failed"
+                    ? j.error_message_safe || "Failed"
+                    : j.status,
+              ),
+            ),
+            h(
+              "div",
+              { className: "row wrap" },
+              item.status !== "scheduled" && item.url && button("Edit captions", () => v.editAutopostCopy(item)),
+              item.status === "scheduled" &&
+                item.url &&
+                jobs.some((j) => j.status === "failed") &&
+                button("Open publishing", () => v.editAutopostCopy(item)),
+              item.status === "failed" && button("Retry", () => v.retryAutopost(item)),
+              removable && button(finished ? "Clear" : "Remove", () => v.removeAutopost(item), true),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+  function AutopostPicker({ v }) {
+    const a = v.autopost,
+      candidates = a.data?.candidates || [];
+    const count = Object.values(a.selected).filter(Boolean).length;
+    const ready = !!a.data?.settings && !a.dirty;
+    return h(
+      "section",
+      { className: "panel pad stack", "aria-labelledby": "autopost-pick" },
+      h("h2", { id: "autopost-pick" }, "Add Shorts"),
+      !candidates.length &&
+        h(
+          "p",
+          { className: "muted" },
+          "No rendered Shorts are waiting. Render a Short and it appears here (renders are kept for 7 days).",
+        ),
+      candidates.length > 1 &&
+        check("Select all", count === candidates.length, (on) => v.selectAllAutopost(on), a.busy),
+      candidates.map((c) =>
+        h(
+          "label",
+          { key: c.render_id, className: "check-row" },
+          h("input", {
+            type: "checkbox",
+            checked: !!a.selected[c.render_id],
+            disabled: a.busy,
+            onChange: (e) => v.selectAutopost(c.render_id, e.target.checked),
+          }),
+          h(
+            "span",
+            null,
+            h("strong", null, c.title),
+            h(
+              "span",
+              { className: "small muted" },
+              ` · ${c.project_name} · ${Math.round(c.duration_sec)} s · ${c.resolution}p`,
+            ),
+          ),
+        ),
+      ),
+      candidates.length > 0 &&
+        h(
+          root.React.Fragment,
+          null,
+          check(
+            "Post these Shorts automatically at my posting times, with AI-written captions. I own these videos or have the rights to post them.",
+            a.approved,
+            (on) => v.approveAutopost(on),
+            a.busy,
+          ),
+          h(
+            "div",
+            { className: "row" },
+            h(
+              "button",
+              {
+                className: "btn primary",
+                disabled: a.busy || !count || !a.approved || !ready,
+                onClick: v.queueAutopost,
+              },
+              count > 1 ? `Queue ${count} Shorts` : "Queue Short",
+            ),
+            !ready && h("span", { className: "small muted" }, "Save your posting settings first."),
+          ),
+          h(
+            "p",
+            { className: "small muted" },
+            "Captions are written right away. You can edit them until about 15 minutes before each post.",
+          ),
+        ),
+    );
+  }
+  function Autopost({ v }) {
+    const a = v.autopost || {};
+    return h(
+      "div",
+      { className: "narrow stack" },
+      h(
+        "header",
+        null,
+        h("h1", { id: "page-title", tabIndex: -1 }, "Posting queue"),
+        h("p", { className: "muted" }, "Pick Shorts once and they post on their own at your posting times."),
+      ),
+      a.error &&
+        h(
+          "div",
+          { className: "error-box", role: "alert" },
+          a.error,
+          h("button", { className: "btn", onClick: v.loadAutopost }, "Try again"),
+        ),
+      a.loading && !a.data && h("p", { role: "status" }, "Loading your queue…"),
+      a.form && h(AutopostSettings, { v }),
+      a.data && h(AutopostQueue, { v }),
+      a.data && h(AutopostPicker, { v }),
+    );
+  }
+  root.ShortsSocialUI = { SocialAccounts, Publish, PublishingHistory, Autopost };
 })(window);

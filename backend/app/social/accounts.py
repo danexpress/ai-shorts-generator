@@ -67,7 +67,7 @@ def rate_limit(db, user_id, action, now, limit=6):
 def account_view(account):
     return {
         key: getattr(account, key)
-        for key in ("id", "platform", "account_name", "username", "avatar_url", "status")
+        for key in ("id", "platform", "account_name", "username", "avatar_url", "status", "label")
     }
 
 
@@ -202,9 +202,13 @@ class AccountService:
             user = db.get(UserRecord, user_id)
             if not user or not user.active or not user.invited:
                 raise ApiError("ACCOUNT_DISABLED", "Your account is unavailable.", 403)
+            # Reconnecting the same platform identity refreshes it; another identity on the
+            # same platform is added as a further account.
             account = db.scalar(
                 select(SocialAccount).where(
-                    SocialAccount.user_id == user_id, SocialAccount.platform == platform
+                    SocialAccount.user_id == user_id,
+                    SocialAccount.platform == platform,
+                    SocialAccount.platform_user_id == identity.id,
                 )
             )
             if not account:
@@ -324,29 +328,46 @@ class AccountService:
                 if lease and lease.owner == owner:
                     db.delete(lease)
 
-    def disconnect(self, user_id, platform):
+    def disconnect(self, user_id, platform, account_id=None):
+        """Disconnect one account (`account_id`) or every account on `platform`."""
+        tokens = []
         with self.database.transaction() as db:
-            account = db.scalar(
-                select(SocialAccount).where(
-                    SocialAccount.user_id == user_id, SocialAccount.platform == platform
-                )
+            query = select(SocialAccount).where(
+                SocialAccount.user_id == user_id, SocialAccount.platform == platform
             )
-            db.execute(
-                delete(OAuthState).where(
-                    OAuthState.user_id == user_id, OAuthState.platform == platform
+            if account_id:
+                query = query.where(SocialAccount.id == account_id)
+            accounts = list(db.scalars(query))
+            if account_id and not accounts:
+                raise ApiError("NOT_FOUND", "Connected account not found.", 404)
+            if not account_id:
+                db.execute(
+                    delete(OAuthState).where(
+                        OAuthState.user_id == user_id, OAuthState.platform == platform
+                    )
                 )
-            )
-            if not account:
-                return
+            for account in accounts:
+                try:
+                    tokens.append(
+                        self.cipher.decrypt(account.access_token_encrypted, user_id, platform)
+                    )
+                except ApiError:
+                    pass
+                db.delete(account)
+                event(db, user_id, "social_account_disconnected", self.now(), platform, account.id)
+        for token in tokens:
             try:
-                token = self.cipher.decrypt(account.access_token_encrypted, user_id, platform)
-            except ApiError:
-                token = None
-            db.delete(account)
-            event(db, user_id, "social_account_disconnected", self.now(), platform)
-        try:
-            if token and platform in self.adapters:
-                self.adapters[platform].disconnect(token)
-        except ProviderError:
-            # Local token deletion always succeeds, even if provider revocation is down.
-            pass
+                if platform in self.adapters:
+                    self.adapters[platform].disconnect(token)
+            except ProviderError:
+                # Local token deletion always succeeds, even if provider revocation is down.
+                pass
+
+    def rename(self, user_id, account_id, label):
+        with self.database.transaction() as db:
+            account = db.get(SocialAccount, account_id)
+            if not account or account.user_id != user_id:
+                raise ApiError("NOT_FOUND", "Connected account not found.", 404)
+            account.label = (label or "").strip()[:80] or None
+            account.updated_at = self.now()
+            return account_view(account)

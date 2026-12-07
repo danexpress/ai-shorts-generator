@@ -5,6 +5,7 @@ import json
 
 from sqlalchemy import select
 
+from ..campaigns.gate import caption_for, record_post, require_post
 from ..db_models import ProjectRecord, RenderRecord
 from ..errors import ApiError
 from ..store import oid
@@ -249,6 +250,22 @@ class PublishingService:
                         "This Short already has a publishing job. Check Publishing History.",
                         409,
                     )
+            # Campaign footage must pass its brief (and the duplicate/repost rules) on every
+            # target before anything is queued; checked here, in the final transaction.
+            gates = {}
+            for target in body.targets:
+                metadata = getattr(target, target.platform).model_dump()
+                gates[target.platform] = (
+                    *require_post(
+                        db,
+                        user_id,
+                        render_id,
+                        target.platform,
+                        caption_for(target.platform, metadata),
+                        social_account_id=target.social_account_id,
+                    ),
+                    caption_for(target.platform, metadata),
+                )
             batch = PublishBatch(
                 id=oid("pub"),
                 user_id=user_id,
@@ -289,6 +306,20 @@ class PublishingService:
                     updated_at=self.now(),
                 )
                 db.add(job)
+                campaign, campaign_account, caption = gates[target.platform]
+                if campaign is not None:
+                    record_post(
+                        db,
+                        user_id,
+                        campaign,
+                        campaign_account,
+                        render_id,
+                        target.platform,
+                        "api",
+                        self.now(),
+                        publish_job_id=job.id,
+                        caption=caption,
+                    )
                 if failure:
                     event(
                         db, user_id, "platform_publish_failed", self.now(), target.platform, job.id

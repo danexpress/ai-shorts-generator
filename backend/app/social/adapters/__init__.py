@@ -33,9 +33,25 @@ def load_adapter(spec: str) -> type[SocialPublisher]:
     return cls
 
 
+# Read-only permissions requested only when a METRICS_* setting turns them on. Accounts
+# connected before must reconnect to grant them (publishing checks every scope).
+METRIC_SCOPES = {
+    "youtube": (
+        "metrics_youtube_retention",
+        "https://www.googleapis.com/auth/yt-analytics.readonly",
+    ),
+    "tiktok": ("metrics_tiktok", "video.list"),
+    "instagram": ("metrics_instagram", "instagram_business_manage_insights"),
+}
+
+
 def publishers(settings, http) -> dict[str, SocialPublisher]:
     adapters = {}
     for platform in PLATFORMS:
         spec = settings.adapter_overrides.get(platform) or BUILTIN[platform]
-        adapters[platform] = load_adapter(spec)(settings, http, platform=platform)
+        adapter = load_adapter(spec)(settings, http, platform=platform)
+        flag_name, scope = METRIC_SCOPES.get(platform, (None, None))
+        if flag_name and getattr(settings, flag_name, False) and scope not in adapter.scopes:
+            adapter.scopes = (*adapter.scopes, scope)
+        adapters[platform] = adapter
     return adapters

@@ -55,6 +55,8 @@ class UserRecord(Base):
     # Google account subject: the stable identity; email is profile data only.
     googleSub: Mapped[str | None] = mapped_column("google_sub", String(255))
     avatarUrl: Mapped[str | None] = mapped_column("avatar_url", Text)
+    # Monthly AI actions; null uses AI_MONTHLY_ACTIONS (unlimitedUsage lifts both limits).
+    aiLimitMonthly: Mapped[int | None] = mapped_column("ai_limit_monthly", Integer)
 
 
 class TokenRecord(Base):
@@ -158,6 +160,8 @@ class RenderRecord(Base):
     framing: Mapped[str | None] = mapped_column(String(10))
     # Snapshot of the burned-in captions ({preset, clipStart, chunks}) for SRT/ASS export.
     captions: Mapped[dict | None] = mapped_column(JSON)
+    # A burned-in campaign disclosure: {text, start, end} in seconds from the clip start.
+    disclosure: Mapped[dict | None] = mapped_column(JSON)
 
 
 class CaptionTrackRecord(Base):
@@ -291,3 +295,30 @@ class IdempotencyRecord(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     jobId: Mapped[str] = mapped_column("job_id", ForeignKey("jobs.id"))
     response: Mapped[dict] = mapped_column(JSON)
+
+
+class LoginThrottleRecord(Base):
+    """Failed password logins per account ("account:<email>") or IP ("ip:<address>")."""
+
+    __tablename__ = "login_throttle"
+    key: Mapped[str] = mapped_column(String(300), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer)
+    windowStart: Mapped[int] = mapped_column("window_start", BigInteger, index=True)
+    lockedUntil: Mapped[int | None] = mapped_column("locked_until", BigInteger)
+
+
+class AiUsageRecord(Base):
+    """One AI action counted against the monthly allowance (`counted`), or the tokens a
+    model call used (`counted` false), per user."""
+
+    __tablename__ = "ai_usage"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    userId: Mapped[str] = mapped_column("user_id", ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    counted: Mapped[bool] = mapped_column(Boolean)
+    model: Mapped[str | None] = mapped_column(String(200))
+    inputTokens: Mapped[int] = mapped_column("input_tokens", Integer, default=0)
+    outputTokens: Mapped[int] = mapped_column("output_tokens", Integer, default=0)
+    cacheReadTokens: Mapped[int] = mapped_column("cache_read_tokens", Integer, default=0)
+    costUsd: Mapped[float | None] = mapped_column("cost_usd", Float)
+    createdAt: Mapped[int] = mapped_column("created_at", BigInteger, index=True)

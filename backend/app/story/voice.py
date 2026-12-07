@@ -29,8 +29,8 @@ class VoiceRequest:
     speed: float
 
 
-def scene_key(provider: TTSProvider, request: VoiceRequest, text: str) -> dict:
-    return {
+def scene_key(provider: TTSProvider, request: VoiceRequest, text: str, take: int = 0) -> dict:
+    key = {
         "version": VOICE_VERSION,
         "provider": provider.id,
         "providerVersion": provider.version,
@@ -39,21 +39,55 @@ def scene_key(provider: TTSProvider, request: VoiceRequest, text: str) -> dict:
         "speed": request.speed,
         "text": text,
     }
+    if take:  # a regenerated scene: a fresh take, never the cached one
+        key["take"] = take
+    return key
 
 
-def speak_scene(provider, request, scenes, index, settings, ffmpeg, transcriber_factory):
-    """(pcm, words relative to the scene, meta) for scene `index`, cached."""
-    text = scenes[index]["narration"]
-    key = scene_key(provider, request, text)
+def cached_speech(provider, request, text, settings, take: int = 0):
+    """(pcm, meta) when this text is already spoken with this voice, else None."""
+    key = scene_key(provider, request, text, take)
     meta = cache.load(settings.media_dir, "tts", key)
     wav = cache.file_path(settings.media_dir, "tts", key, ".wav")
     if meta and wav.is_file():
         cache.touch(wav)
-        return audio.read_wav(wav), meta, True
+        return audio.read_wav(wav), meta
+    return None
+
+
+def speech_meta(provider, request, text, settings, take: int = 0) -> dict | None:
+    """The cached timing of a spoken scene, without reading its audio (None if absent)."""
+    key = scene_key(provider, request, text, take)
+    if not cache.file_path(settings.media_dir, "tts", key, ".wav").is_file():
+        return None
+    return cache.load(settings.media_dir, "tts", key)
+
+
+def speak_scene(provider, request, scenes, index, settings, ffmpeg, transcriber_factory):
+    """(pcm, words relative to the scene, meta) for scene `index`, cached."""
     context = {
         "previous": scenes[index - 1]["narration"] if index else "",
         "next": scenes[index + 1]["narration"] if index + 1 < len(scenes) else "",
     }
+    return speak_text(
+        provider,
+        request,
+        scenes[index]["narration"],
+        context,
+        settings,
+        ffmpeg,
+        transcriber_factory,
+        scenes[index].get("take", 0),
+    )
+
+
+def speak_text(provider, request, text, context, settings, ffmpeg, transcriber_factory, take=0):
+    """(pcm, meta, cached) for one scene's text, spoken or taken from the cache."""
+    key = scene_key(provider, request, text, take)
+    hit = cached_speech(provider, request, text, settings, take)
+    if hit:
+        return hit[0], hit[1], True
+    wav = cache.file_path(settings.media_dir, "tts", key, ".wav")
     wav.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=wav.parent) as work:
         raw = Path(work) / "speech"

@@ -146,16 +146,10 @@
     assert.eq((await api.getClips(id)).stale, true);
     await assert.rejects(api.saveTranscript(id, { segments: [{ id: s0.id, text: '   ' }] }), 'INVALID_INPUT');
   });
-  test('Contract', 'YouTube import is feature-flagged and host-restricted', async () => {
-    const off = env(); await signIn(off.api);
-    await assert.rejects(off.api.createYoutubeProject({ url: 'https://youtu.be/abcdef123', rightsConfirmed: true }), 'IMPORT_UNAVAILABLE');
-    const on = env({ features: { youtubeImport: true } }); await signIn(on.api);
-    for (const url of ['https://evil.com/watch?v=abcdef123', 'https://youtube.com.evil.com/watch?v=abcdef123', 'http://youtu.be/abcdef123', 'file:///etc/passwd']) {
-      await assert.rejects(on.api.createYoutubeProject({ url, rightsConfirmed: true }), 'UNSUPPORTED_URL');
-    }
-    await assert.rejects(on.api.createYoutubeProject({ url: 'https://www.youtube.com/watch?v=abcdef123' }), 'RIGHTS_NOT_CONFIRMED');
-    const p = await on.api.createYoutubeProject({ url: 'https://www.youtube.com/watch?v=abcdef123', rightsConfirmed: true });
-    assert.eq(p.sourceType, 'youtube_url');
+  test('Contract', 'there is no URL import: sources are uploaded files only', async () => {
+    const { api } = env(); await signIn(api);
+    assert.eq(typeof api.createYoutubeProject, 'undefined');
+    assert.eq(S.API_METHODS.includes('createYoutubeProject'), false);
   });
 
   /* ---- Authorization ---- */

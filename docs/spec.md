@@ -1,5 +1,7 @@
 # AI Shorts Generator
 
+> **Note (2026-12):** YouTube/URL import was removed from the product. Sources are uploaded files only; the URL-import sections below are historical.
+
 ## Product and Technical Specification — MVP v1.0
 
 **Status:** Draft — implementation-ready scope  

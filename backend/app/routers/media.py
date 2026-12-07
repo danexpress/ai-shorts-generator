@@ -18,6 +18,8 @@ RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
 def media_signature(project_id: str, expires: int, key: str) -> str:
+    if not key:  # Settings always provides one; never sign with an empty key.
+        raise RuntimeError("MEDIA_SIGNING_KEY is not configured")
     message = f"{project_id}.{expires}".encode()
     return hmac.new(key.encode(), message, hashlib.sha256).hexdigest()
 

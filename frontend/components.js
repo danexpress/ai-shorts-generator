@@ -171,12 +171,21 @@
       ? "projects"
       : v.route === "story"
         ? "stories"
-        : v.route;
+        : v.route === "campaign" || v.route === "campaignEdit"
+          ? "campaigns"
+          : v.route;
     const items = [
       ["dashboard", "Dashboard", "grid"],
       ["new", "New Project", "plus"],
       ["projects", "Projects", "folder"],
       ["stories", "Stories", "spark"],
+      ["campaigns", "Campaigns", "link"],
+      ["factory", "Clip Factory", "upload"],
+      ["review", "Review", "check"],
+      ["schedule", "Schedule", "clock"],
+      ["report", "Report", "usage"],
+      ["ops", "Ops", "settings"],
+      ["autopost", "Posting queue", "clock"],
       ["usage", "Usage", "usage"],
       ["settings", "Settings", "settings"],
     ];
@@ -782,7 +791,7 @@
     );
   }
   function NewProject({ v }) {
-    const reveal = v.hasSource || (v.isUrlTab && v.npUrl.trim());
+    const reveal = v.hasSource;
     return h(
       "div",
       { className: "narrow" },
@@ -806,63 +815,26 @@
         h(Segments, { items: v.tabs, label: "Video source" }),
         v.isStoryTab
           ? h(root.ShortsStoryUI.StoryStart, { v })
-          : v.isUploadTab
-          ? v.hasSource
-            ? h(
-                SourceSummary,
-                {
-                  title: v.srcName,
-                  url: v.pendingPreviewUrl,
-                  detail: v.srcSpecs
-                    .slice(0, 3)
-                    .map((x) => x.value)
-                    .join(" · "),
-                },
-                h(Button, {
-                  ghost: true,
-                  small: true,
-                  icon: "close",
-                  onClick: v.clearSource,
-                  "aria-label": "Remove selected video",
-                }),
-              )
-            : h(UploadDropzone, { onFile: v.onFile, probing: v.probing })
-          : h(
-              "div",
-              { className: "stack" },
-              v.urlImportOff &&
-                h(
-                  "p",
-                  { className: "notice", role: "status" },
-                  "YouTube import is turned off on this server. Upload the video file instead, or ask the server admin to set YOUTUBE_IMPORT=true.",
-                ),
-              h(
-                Field,
-                {
-                  id: "youtube-url",
-                  label: "YouTube video URL",
-                  hint: "Public videos, 30 seconds–3 hours. The video is downloaded before analysis.",
-                },
-                h("input", {
-                  id: "youtube-url",
-                  type: "url",
-                  value: v.npUrl,
-                  onChange: v.onUrl,
-                  placeholder: "https://www.youtube.com/watch?v=…",
-                  "aria-describedby": "youtube-url-hint",
-                }),
-              ),
-              h(
-                "label",
-                { className: "check" },
-                h("input", {
-                  type: "checkbox",
-                  checked: v.npRights,
-                  onChange: v.onRights,
-                }),
-                "I own this video or have permission to download and repurpose it.",
-              ),
-            ),
+          : v.hasSource
+          ? h(
+              SourceSummary,
+              {
+                title: v.srcName,
+                url: v.pendingPreviewUrl,
+                detail: v.srcSpecs
+                  .slice(0, 3)
+                  .map((x) => x.value)
+                  .join(" · "),
+              },
+              h(Button, {
+                ghost: true,
+                small: true,
+                icon: "close",
+                onClick: v.clearSource,
+                "aria-label": "Remove selected video",
+              }),
+            )
+          : h(UploadDropzone, { onFile: v.onFile, probing: v.probing }),
         v.npError &&
           !v.isStoryTab &&
           h(ErrorState, {
@@ -944,11 +916,7 @@
             onClick: v.start,
             disabled: v.cannotStart,
           },
-          v.npBusy
-            ? v.isUrlTab
-              ? "Downloading video…"
-              : "Preparing upload…"
-            : "Find my Shorts",
+          v.npBusy ? "Preparing upload…" : "Find my Shorts",
         ),
       ),
       v.npBusy &&
@@ -1424,7 +1392,7 @@
       ),
     );
   }
-  function VideoPreview({ url, label = "Video preview", end, start = 0, framing, captions }) {
+  function VideoPreview({ url, label = "Video preview", end, start = 0, framing, captions, seek }) {
     const [failed, setFailed] = root.React.useState(false);
     const [ready, setReady] = root.React.useState(false);
     const videoRef = root.React.useRef(null);
@@ -1432,6 +1400,11 @@
       setFailed(false);
       setReady(false);
     }, [url]);
+    // A clip edge moved: jump to it so the creator sees and hears the change.
+    root.React.useEffect(() => {
+      const video = videoRef.current;
+      if (video && seek && Number.isFinite(seek.at)) video.currentTime = seek.at;
+    }, [seek && seek.n]);
     return h(
       "div",
       { className: "video-preview" + (framing === "crop" ? " is-cropped" : "") },
@@ -1615,6 +1588,115 @@
       ),
     );
   }
+  // Start/end controls for a suggested clip: nudge by a second, or type an exact time.
+  function ClipEdge({ t, edge, label }) {
+    const value = t[edge];
+    const [text, setText] = root.React.useState(String(value));
+    root.React.useEffect(() => setText(String(value)), [value]);
+    const commit = () => {
+      const seconds = Number(text);
+      if (Number.isFinite(seconds) && seconds !== value) t.set(edge, seconds);
+      else setText(String(value));
+    };
+    return h(
+      "div",
+      { className: "clip-edge" },
+      h("span", { className: "small muted" }, label),
+      h(
+        "div",
+        { className: "row clip-edge-row" },
+        h(
+          Button,
+          {
+            small: true,
+            onClick: () => t.nudge(edge, -1),
+            disabled: t.disabled,
+            "aria-label": `${label} 1 second earlier`,
+          },
+          "−1s",
+        ),
+        h(
+          "label",
+          { className: "clip-edge-time" },
+          h("input", {
+            type: "number",
+            inputMode: "decimal",
+            min: 0,
+            step: 0.1,
+            value: text,
+            disabled: t.disabled,
+            "aria-label": `${label} in seconds`,
+            onChange: (e) => setText(e.target.value),
+            onBlur: commit,
+            onKeyDown: (e) => e.key === "Enter" && commit(),
+          }),
+          h("span", { className: "small muted" }, edge === "start" ? t.startLabel : t.endLabel),
+        ),
+        h(
+          Button,
+          {
+            small: true,
+            onClick: () => t.nudge(edge, 1),
+            disabled: t.disabled,
+            "aria-label": `${label} 1 second later`,
+          },
+          "+1s",
+        ),
+      ),
+    );
+  }
+  function ClipLength({ t }) {
+    return h(
+      "section",
+      { className: "stack compact-stack", "aria-label": "Clip length" },
+      h(
+        "div",
+        { className: "row between" },
+        h("h2", null, "Clip length"),
+        h(
+          "span",
+          { className: "tag tag-outline", role: t.saving ? "status" : undefined },
+          t.saving ? `${t.lengthLabel} · saving…` : t.lengthLabel,
+        ),
+      ),
+      h(ClipEdge, { t, edge: "start", label: "Start" }),
+      h(ClipEdge, { t, edge: "end", label: "End" }),
+      t.adjusted &&
+        h(
+          "div",
+          { className: "row between" },
+          h("span", { className: "small muted" }, t.aiLabel),
+          h(
+            Button,
+            { ghost: true, small: true, onClick: t.reset, disabled: t.disabled },
+            "Use AI timing",
+          ),
+        ),
+      !t.adjusted &&
+        h(
+          "p",
+          { className: "small muted" },
+          "Start earlier or end later to keep more of the moment. Captions follow the new length.",
+        ),
+      t.confirm &&
+        h(
+          "div",
+          { className: "notice clip-confirm", role: "alertdialog", "aria-label": "Replace caption edits" },
+          h(
+            "p",
+            { className: "small" },
+            "Changing the length rebuilds the captions from the transcript and replaces your caption edits.",
+          ),
+          h(
+            "div",
+            { className: "row" },
+            h(Button, { small: true, primary: true, onClick: t.confirmReplace }, "Change length"),
+            h(Button, { small: true, ghost: true, onClick: t.cancelReplace }, "Keep my captions"),
+          ),
+        ),
+      t.error && h("div", { className: "notice error", role: "alert" }, t.error),
+    );
+  }
   function Editor({ v }) {
     const pv = v.pv;
     return h(
@@ -1640,6 +1722,7 @@
             label: pv.hook,
             start: pv.start,
             end: pv.end,
+            seek: pv.timing && pv.timing.seek,
             framing: v.captions.framing,
             captions: v.captions.enabled ? v.captions : null,
           }),
@@ -1667,6 +1750,7 @@
             className: "panel editor-controls",
             "aria-label": "Short settings",
           },
+          pv.timing && h(ClipLength, { t: pv.timing }),
           h(
             "section",
             { className: "stack compact-stack" },
@@ -1745,6 +1829,7 @@
               "Edit transcript",
             ),
           ),
+          h(root.ShortsCampaignUI.EditorCampaignPanel, { v }),
           h(
             "div",
             { className: "render-footer" },
@@ -2108,6 +2193,46 @@
             : `${v.usageRemaining} processing minutes remaining. Resets ${v.resetLabel}.`,
         ),
       ),
+      v.usageAi &&
+        h(
+          "section",
+          { className: "panel pad stack mt-5", "aria-label": "AI actions" },
+          h(
+            "div",
+            { className: "row between" },
+            h("h2", null, "AI actions"),
+            h("span", { className: "badge" }, v.monthLabel),
+          ),
+          h(
+            "div",
+            { className: "usage-big" },
+            v.usageAi.usedActions,
+            h(
+              "span",
+              null,
+              v.usageAi.limitActions == null
+                ? " used · unlimited plan"
+                : ` / ${v.usageAi.limitActions} used`,
+            ),
+          ),
+          v.usageAi.limitActions != null &&
+            h(
+              "div",
+              { className: "meter" },
+              h("div", {
+                className: "meter-fill",
+                style: {
+                  width: `${Math.min(100, (100 * v.usageAi.usedActions) / Math.max(1, v.usageAi.limitActions))}%`,
+                },
+              }),
+            ),
+          h(
+            "p",
+            { className: "small muted" },
+            "Regenerating moments, writing Story scripts and Story previews each use one action. ",
+            `This month's AI calls used ${v.usageAi.inputTokens.toLocaleString()} input and ${v.usageAi.outputTokens.toLocaleString()} output tokens.`,
+          ),
+        ),
       h(
         "div",
         { className: "section-head" },
@@ -2525,6 +2650,15 @@
       usage: Usage,
       settings: Settings,
       socialAccounts: root.ShortsSocialUI.SocialAccounts,
+      autopost: root.ShortsSocialUI.Autopost,
+      campaigns: root.ShortsCampaignUI.CampaignList,
+      factory: root.ShortsFactoryUI.Factory,
+      review: root.ShortsReviewUI.Review,
+      schedule: root.ShortsScheduleUI.Schedule,
+      report: root.ShortsReportUI.Report,
+      ops: root.ShortsOpsUI.Ops,
+      campaign: root.ShortsCampaignUI.CampaignDetail,
+      campaignEdit: root.ShortsCampaignUI.CampaignEdit,
       stories: root.ShortsStoryUI.StoryList,
       story: root.ShortsStoryUI.StoryEditor,
     };

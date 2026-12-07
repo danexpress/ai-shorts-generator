@@ -104,6 +104,49 @@ def render_short(
     the fonts in `fonts_dir`.
     """
     executable = ffmpeg_path(configured_ffmpeg, need_subtitles=bool(captions_ass))
+    workdir = None
+    ass_filter = None
+    if captions_ass:
+        workdir, ass_filter = caption_workdir(destination.parent, captions_ass, fonts_dir)
+    command = render_args(
+        executable,
+        str(Path(source).resolve()),
+        str(Path(destination).resolve()),
+        start,
+        duration,
+        resolution,
+        framing,
+        ass_filter,
+    )
+    started = time.monotonic()
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+            cwd=workdir.name if workdir else None,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RenderFailed from exc
+    finally:
+        if workdir:
+            workdir.cleanup()
+    return _finish(result, destination, started)
+
+
+def render_args(
+    executable: str,
+    source: str,
+    destination: str,
+    start: float,
+    duration: float,
+    resolution: int,
+    framing: str = "fit",
+    ass_filter: str | None = None,
+) -> list[str]:
+    """The FFmpeg command for one vertical render (shared by local and remote backends)."""
     height = 1920 if resolution == 1080 else 1280
     width = 1080 if resolution == 1080 else 720
     if framing == "crop":
@@ -116,11 +159,9 @@ def render_short(
             f"h='trunc(min({height},{width}/dar)/2)*2',setsar=1,"
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black"
         )
-    workdir = None
-    if captions_ass:
-        workdir, ass_filter = caption_workdir(destination.parent, captions_ass, fonts_dir)
+    if ass_filter:
         vf += "," + ass_filter
-    command = [
+    return [
         executable,
         "-hide_banner",
         "-loglevel",
@@ -129,7 +170,7 @@ def render_short(
         "-ss",
         f"{start:.3f}",
         "-i",
-        str(Path(source).resolve()),
+        source,
         "-t",
         f"{duration:.3f}",
         "-map",
@@ -152,31 +193,12 @@ def render_short(
         "128k",
         "-movflags",
         "+faststart",
-        str(Path(destination).resolve()),
+        destination,
     ]
-    started = time.monotonic()
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=1800,
-            check=False,
-            cwd=workdir.name if workdir else None,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RenderFailed from exc
-    finally:
-        if workdir:
-            workdir.cleanup()
+
+
+def _finish(result, destination: Path, started: float):
     if result.returncode or not destination.is_file() or destination.stat().st_size == 0:
         logger.warning("FFmpeg render failed: %s", result.stderr[-500:])
         raise RenderFailed
-    logger.info(
-        "Rendered %.1fs at %dp (%s, captions=%s) in %.1fs",
-        duration,
-        resolution,
-        framing,
-        bool(captions_ass),
-        time.monotonic() - started,
-    )
+    logger.info("Rendered %s in %.1fs", destination.name, time.monotonic() - started)

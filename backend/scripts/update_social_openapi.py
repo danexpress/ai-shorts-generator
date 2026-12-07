@@ -35,13 +35,13 @@ if __name__ == "__main__":
     generated = app.openapi()
     for path, methods in generated["paths"].items():
         for method, operation in methods.items():
-            if "Social publishing" in operation.get("tags", []):
+            if {"Social publishing", "Campaigns"} & set(operation.get("tags", [])):
                 converted = compatible(operation)
                 converted["security"] = [] if path.endswith("/callback") else [{"bearerAuth": []}]
                 spec["paths"].setdefault(path, {})[method] = converted
     for name, schema in generated["components"]["schemas"].items():
         if name not in spec["components"]["schemas"] or name.startswith(
-            ("Social", "YouTube", "TikTok", "XCopy")
+            ("Social", "YouTube", "TikTok", "XCopy", "Autopost", "Campaign")
         ):
             spec["components"]["schemas"][name] = compatible(schema)
     spec["info"]["version"] = "1.4.0"

@@ -87,6 +87,12 @@ def parse_script(data) -> tuple[dict, list[str]]:
         raise InvalidOutput('Expected a JSON object with a "scenes" array.')
     problems: list[str] = []
     scenes = []
+    # Keep the scenes' own ids when they are valid and unique (the editor relies on
+    # stable ids); otherwise number them in order.
+    given = [item.get("id") if isinstance(item, dict) else None for item in data["scenes"]]
+    keep_ids = all(isinstance(i, int) and not isinstance(i, bool) and i > 0 for i in given) and (
+        len(set(given)) == len(given)
+    )
     for index, item in enumerate(data["scenes"], 1):
         where = f"Scene {index}"
         if not isinstance(item, dict):
@@ -94,7 +100,7 @@ def parse_script(data) -> tuple[dict, list[str]]:
             continue
         scenes.append(
             {
-                "id": index,
+                "id": item["id"] if keep_ids else index,
                 **{
                     field: _text(item.get(field), field, where, problems)
                     for field in ("narration", "visual_description", "mood")

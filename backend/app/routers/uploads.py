@@ -1,6 +1,7 @@
 from pathlib import PurePath
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 
 from ..auth import StoreDep, UserDep
 from ..errors import ApiError
@@ -93,6 +94,26 @@ async def upload_media(id: str, request: Request, store: StoreDep, user: UserDep
     except Exception:
         temporary.unlink(missing_ok=True)
         raise
+    # Measure the stored file; the browser's metadata is only a hint. Quotas, limits and
+    # charges use the real duration from here on.
+    try:
+        declared = {
+            "duration": project.durationSec,
+            "width": project.width,
+            "height": project.height,
+            "fps": project.fps,
+        }
+        info = await run_in_threadpool(
+            request.app.state.probe_video, target, store.settings.ffmpeg_binary, declared
+        )
+        store.quota(user, info["duration"])
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    project.durationSec = round(info["duration"], 3)
+    project.width, project.height = info["width"], info["height"]
+    if info["fps"]:
+        project.fps = round(info["fps"], 3)
     upload.storedName = stored_name
     upload.contentType = mime
     return {"ok": True, "bytes": received}

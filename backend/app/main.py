@@ -1,7 +1,8 @@
+import asyncio
 import logging
 import time
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -10,16 +11,28 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from starlette.exceptions import HTTPException
 
+from .campaigns.service import CampaignService
 from .config import Settings
 from .database import Database
 from .db_models import DatabaseState, UserRecord
-from .errors import ApiError
+from .errors import ApiError, error_response
+from .factory.dashboard import OpsService
+from .factory.learning import LearningService
+from .factory.metrics import MetricsService
+from .factory.review import ReviewService
+from .factory.schedule import ScheduleService
+from .factory.service import FactoryService
 from .google_auth import GoogleOIDC
+from .media_probe import probe_source
 from .models import ErrorResponse
+from .ops import init_alerts
+from .retention import start_retention
 from .routers import (
     analysis,
     auth,
+    campaigns,
     captions,
+    factory,
     media,
     projects,
     renders,
@@ -31,11 +44,13 @@ from .routers import (
 )
 from .social.accounts import AccountService
 from .social.adapters import publishers
+from .social.autopost import AutopostService
 from .social.config import SocialSettings
 from .social.copy import CopyService, SocialCopyGenerator, StructuredCopyModel
 from .social.http import ProviderHTTP
 from .social.publishing import PublishingService
 from .social.security import RedactOAuthQueries
+from .startup import check_startup
 from .store import Store
 from .story.service import StoryService
 
@@ -53,21 +68,29 @@ def create_app(
     story_model=None,
 ) -> FastAPI:
     settings = settings or Settings()
+    init_alerts(settings, "api")  # Sentry, only when SENTRY_DSN is set
     owns_database = database is None
     database = database or Database(settings.database_url)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        retention = None
         try:
             database.initialize()
+            check_startup(database, settings)
             with database.transaction() as session:
                 marker = session.get(DatabaseState, 1)
                 if settings.seed_demo_data and not marker.demoSeeded:
                     if session.scalar(select(UserRecord.id).limit(1)) is None:
                         Store(session, settings, clock).seed()
                     marker.demoSeeded = True
+            retention = start_retention(database, settings, clock)
             yield
         finally:
+            if retention:
+                retention.cancel()
+                with suppress(asyncio.CancelledError):
+                    await retention
             app.state.social_http.close()
             app.state.google.close()
             if owns_database:
@@ -107,6 +130,18 @@ def create_app(
     app.state.social_publishing = PublishingService(
         database, settings, app.state.social_accounts, clock
     )
+    app.state.campaigns = CampaignService(database, settings, clock)
+    app.state.factory = FactoryService(database, settings, clock)
+    app.state.review = ReviewService(database, settings, clock)
+    app.state.schedule = ScheduleService(
+        database, settings, app.state.social_publishing, app.state.campaigns, clock
+    )
+    app.state.learning = LearningService(database, clock)
+    app.state.ops = OpsService(database, settings, clock)
+    app.state.metrics = MetricsService(database, app.state.social_accounts, clock)
+    app.state.social_autopost = AutopostService(
+        database, app.state.social_publishing, app.state.social_copy, clock
+    )
     app.state.story = StoryService(
         database, settings, clock, (lambda: story_model) if story_model else None
     )
@@ -115,6 +150,7 @@ def create_app(
     app.state.google = google or GoogleOIDC(settings, clock=clock)
     app.state.settings = settings
     app.state.clock = clock
+    app.state.probe_video = probe_source  # tests replace this with a stub
     app.state.fail_next = set()  # Internal simulator test hook, not persisted user data.
     app.add_middleware(
         CORSMiddleware,
@@ -127,12 +163,7 @@ def create_app(
 
     @app.exception_handler(ApiError)
     async def api_error(request: Request, exc: ApiError):
-        headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else {}
-        return JSONResponse(
-            status_code=exc.status,
-            content={"error": {"code": exc.code, "message": exc.message}},
-            headers=headers,
-        )
+        return error_response(exc)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
@@ -182,6 +213,8 @@ def create_app(
         captions.router,
         usage.router,
         social.router,
+        campaigns.router,
+        factory.router,
         story.router,
     ):
         app.include_router(router)

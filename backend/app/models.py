@@ -69,11 +69,6 @@ class UploadRequest(RequestModel):
     hasAudio: bool
 
 
-class YoutubeRequest(RequestModel):
-    url: str = Field(max_length=2048)
-    rightsConfirmed: bool = False
-
-
 class SegmentEdit(RequestModel):
     id: str
     text: str = Field(min_length=1, max_length=2000)
@@ -118,8 +113,20 @@ class LedgerEntry(BaseModel):
     createdAt: int
 
 
+class AiUsage(BaseModel):
+    """This month's AI actions (regenerated moments, Story scripts and previews) and the
+    tokens all model calls used. Limits are null with unlimited usage."""
+
+    usedActions: int
+    limitActions: int | None
+    remainingActions: int | None
+    inputTokens: int
+    outputTokens: int
+
+
 class Usage(UsageSummary):
     entries: list[LedgerEntry]
+    ai: AiUsage
 
 
 class ActiveJob(BaseModel):
@@ -264,6 +271,8 @@ class RenderRequest(RequestModel):
     captions: bool = True
     captionPreset: str | None = Field(default=None, max_length=40)
     framing: Framing = "crop"
+    # Campaign footage only: burn the campaign's disclosure into the first seconds.
+    burnDisclosure: bool = False
 
 
 class CaptionWord(BaseModel):
@@ -313,6 +322,15 @@ class CaptionTrackEdit(RequestModel):
     reset: bool = False
 
 
+class ClipTimingEdit(RequestModel):
+    start: float | None = Field(default=None, ge=0)
+    end: float | None = Field(default=None, gt=0)
+    # Restore the AI's suggested start and end.
+    reset: bool = False
+    # Allow rebuilding hand-edited captions for the new range.
+    resetCaptions: bool = False
+
+
 class CaptionStyle(BaseModel):
     font_name: str
     font_size: int
@@ -355,6 +373,8 @@ class RenderedClip(BaseModel):
     framing: Framing = "fit"
     captions: bool = False
     captionPreset: str | None = None
+    # The burned-in campaign disclosure, {text, start, end} in seconds, when there is one.
+    disclosure: dict | None = None
 
 
 class Scores(BaseModel):
@@ -386,6 +406,9 @@ class Clip(BaseModel):
     tags: list[str]
     # Present when loudness/scene re-ranking (HIGHLIGHT_SIGNALS) adjusted the score.
     signals: ClipSignals | None = None
+    # The AI's original timing, present once the creator has moved start or end.
+    aiStart: float | None = None
+    aiEnd: float | None = None
 
 
 class Clips(BaseModel):
@@ -414,3 +437,8 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorDetail
+
+
+class ClipTiming(BaseModel):
+    clip: Clip
+    captions: CaptionTrack

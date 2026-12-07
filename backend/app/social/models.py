@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 
 SocialPlatform = Literal["youtube", "tiktok", "x", "instagram"]
 
@@ -14,6 +14,7 @@ class SocialAccountView(BaseModel):
     username: str | None
     avatar_url: str | None
     status: Literal["connected", "reconnect_required"]
+    label: str | None = None
 
 
 class SocialCapability(BaseModel):
@@ -35,6 +36,10 @@ class SocialConnectView(BaseModel):
 
 class SocialDisconnected(BaseModel):
     ok: bool = True
+
+
+class SocialAccountLabel(BaseModel):
+    label: str | None = Field(default=None, max_length=80)
 
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
@@ -277,3 +282,119 @@ class SocialCopySave(SocialInput):
             p: HashtagRules.validate(models[p].model_validate(c).model_dump())
             for p, c in content.items()
         }
+
+
+# ---------- Auto-posting: selected Shorts fill the creator's daily time slots ----------
+
+
+class AutopostYouTube(SocialInput):
+    visibility: Literal["public", "unlisted", "private"] = "public"
+    made_for_kids: bool = False
+    contains_synthetic_media: bool = False
+
+
+class AutopostTikTok(SocialInput):
+    # No default: the creator chooses who can see auto-posted TikToks.
+    privacy: Literal[
+        "PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"
+    ]
+    allow_comment: bool = False
+    allow_duet: bool = False
+    allow_stitch: bool = False
+    is_aigc: bool = False
+    consent: bool = False
+
+    @model_validator(mode="after")
+    def agreed(self):
+        if not self.consent:
+            raise ValueError("Agree to TikTok's Music Usage Confirmation to auto-post")
+        return self
+
+
+class AutopostInstagram(SocialInput):
+    share_to_feed: bool = True
+
+
+class AutopostSettingsBody(SocialInput):
+    timezone: str = Field(min_length=1, max_length=64)
+    # Local posting times, "HH:MM" (24-hour).
+    slots: list[str] = Field(min_length=1, max_length=12)
+    platforms: list[SocialPlatform] = Field(min_length=1, max_length=len(COPY_MODELS))
+    youtube: AutopostYouTube = Field(default_factory=AutopostYouTube)
+    tiktok: AutopostTikTok | None = None
+    instagram: AutopostInstagram = Field(default_factory=AutopostInstagram)
+    # Which connected account posts for each platform (default: the oldest one).
+    accounts: dict[SocialPlatform, str] = Field(default_factory=dict)
+
+    @field_validator("timezone")
+    @classmethod
+    def known_zone(cls, value):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("Unknown timezone") from None
+        return value
+
+    @field_validator("slots")
+    @classmethod
+    def times(cls, value):
+        import re
+
+        if any(not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", s) for s in value):
+            raise ValueError("Use 24-hour HH:MM times")
+        if len(set(value)) != len(value):
+            raise ValueError("Duplicate posting time")
+        return sorted(value)
+
+    @model_validator(mode="after")
+    def platform_settings(self):
+        if len(set(self.platforms)) != len(self.platforms):
+            raise ValueError("Duplicate platform")
+        if "tiktok" in self.platforms and self.tiktok is None:
+            raise ValueError("Choose TikTok privacy and agree to TikTok's terms")
+        return self
+
+
+class AutopostEnqueue(SocialInput):
+    render_ids: list[str] = Field(min_length=1, max_length=50)
+    # Selecting Shorts approves posting them with AI-written copy at their slots.
+    approved: bool
+
+    @model_validator(mode="after")
+    def explicit(self):
+        if not self.approved or len(set(self.render_ids)) != len(self.render_ids):
+            raise ValueError("Explicit approval and unique Shorts are required")
+        return self
+
+
+class AutopostItemView(BaseModel):
+    id: str
+    render_id: str
+    title: str
+    slot_at: int
+    status: Literal["queued", "scheduled", "failed"]
+    copy_ready: bool
+    error_code: str | None
+    error_message_safe: str | None
+    created_at: int
+    batch: SocialPublishBatchView | None = None
+    url: str | None = None  # signed preview link while the render exists
+
+
+class AutopostCandidate(BaseModel):
+    render_id: str
+    title: str
+    project_name: str
+    resolution: int
+    duration_sec: float
+    created_at: int
+    expires_at: int
+    url: str | None = None
+
+
+class AutopostView(BaseModel):
+    settings: AutopostSettingsBody | None
+    items: list[AutopostItemView]
+    candidates: list[AutopostCandidate]

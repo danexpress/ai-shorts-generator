@@ -14,17 +14,17 @@ The default file is `backend/ai_shorts.db`, independent of the current working d
 
 `DATABASE_URL` accepts SQLAlchemy URLs. The engine, request-scoped sessions, ORM models, and queries use SQLAlchemy's cross-database APIs. SQLite connection settings are isolated in `app/database.py`. To use PostgreSQL later, install its DBAPI driver, configure a URL such as `postgresql+psycopg://user:password@host:5432/ai_shorts`, and apply schema migrations first. The default install includes SQLite's standard Python driver; a PostgreSQL driver is not included.
 
-The first server start creates the schema and demo rows. Set `SEED_DEMO_DATA=false` to disable demo seeding for a new database. Seeding runs once and only if no users exist; restarting does not overwrite or duplicate data. Schema changes require migrations: `create_all` creates missing tables but does not migrate existing ones.
+The first server start creates the schema. Demo rows are created only with `SEED_DEMO_DATA=true` (off by default, refused in production). Seeding runs once and only if no users exist; restarting does not overwrite or duplicate data. Schema changes require migrations: `create_all` creates missing tables but does not migrate existing ones.
 
-To enable YouTube URL import, set `YOUTUBE_IMPORT=true` before starting the server. The New Project screen accepts public YouTube watch and `youtu.be` links, requires the rights confirmation, downloads the video to `MEDIA_DIR/sources/`, and then lets the normal processing flow run. It enforces a 30-second minimum, 3-hour maximum, and 4-GiB download cap. Import is disabled by default. The downloader is yt-dlp; make sure your use complies with YouTube's terms and you have permission to download and reuse the video.
+Sources are uploaded files only (MP4, MOV or WebM). There is no URL or YouTube import, and no downloader is installed. Projects created by the old YouTube import keep working until their source expires.
 
-Uploaded source videos are stored by default under `backend/media/sources/` using opaque filenames. Set `MEDIA_DIR` to change the storage root. Browser playback streams byte ranges through short-lived signed URLs, allowing seeking without downloading the whole file. Select a suggestion and choose **Render Short** to create a vertical 1080p MP4 (or call `POST /v1/projects/{id}/render` with resolution `720` or `1080`). By default the render fills the 9:16 canvas with a center crop (`framing: "crop"`) and burns in karaoke captions (see [Karaoke captions](#karaoke-captions)); `framing: "fit"` instead keeps the entire source frame and its proportions on black padding, and `captions: false` renders without captions. The backend stores rendered files under `backend/media/renders/` by default, exposes preview/download links in the project downloads, and removes rendered files after seven days or when the project is deleted. The bundled `imageio-ffmpeg` build is used by default (it includes libass, which burns in captions), falling back to an `ffmpeg` on your PATH. Captioned renders skip any FFmpeg without the libass `ass` filter, which some package-manager builds such as Homebrew's omit. Set `FFMPEG_BIN` to force a specific binary; for captions it must include libass. Set `MEDIA_SIGNING_KEY` to a private random value outside local development.
+Uploaded source videos are stored by default under `backend/media/sources/` using opaque filenames. Set `MEDIA_DIR` to change the storage root. Browser playback streams byte ranges through short-lived signed URLs, allowing seeking without downloading the whole file. Select a suggestion and choose **Render Short** to create a vertical 1080p MP4 (or call `POST /v1/projects/{id}/render` with resolution `720` or `1080`). By default the render fills the 9:16 canvas with a center crop (`framing: "crop"`) and burns in karaoke captions (see [Karaoke captions](#karaoke-captions)); `framing: "fit"` instead keeps the entire source frame and its proportions on black padding, and `captions: false` renders without captions. The backend stores rendered files under `backend/media/renders/` by default, exposes preview/download links in the project downloads, and removes rendered files after seven days or when the project is deleted. The bundled `imageio-ffmpeg` build is used by default (it includes libass, which burns in captions), falling back to an `ffmpeg` on your PATH. Captioned renders skip any FFmpeg without the libass `ass` filter, which some package-manager builds such as Homebrew's omit. Set `FFMPEG_BIN` to force a specific binary; for captions it must include libass. Media links are signed with `MEDIA_SIGNING_KEY`, which production requires (32+ random characters; see [Security defaults](#security-defaults)).
 
 Use one application process with SQLite for local development. SQLite serializes writes, and demo jobs advance as API requests arrive. PostgreSQL can be used for a multi-process deployment after adding its driver and migrations.
 
 ## Demo accounts
 
-All seeded accounts use `DemoPass123!`. Passwords are individually hashed with Argon2id.
+Demo accounts exist only when `SEED_DEMO_DATA=true`, and signing in with them needs `ALLOW_PASSWORD_LOGIN=true`; both are off by default. For a local demo, put both in `backend/.env`. All seeded accounts use `DemoPass123!`. Passwords are individually hashed with Argon2id.
 
 | Email | Access / seeded content |
 | --- | --- |
@@ -36,9 +36,27 @@ All seeded accounts use `DemoPass123!`. Passwords are individually hashed with A
 
 These credentials are for local development only.
 
+## Security defaults
+
+`APP_ENV` is `development` (default), `test` or `production`. The API and both workers check their configuration at startup and refuse to run when it is unsafe:
+
+| Setting | Default | Production |
+| --- | --- | --- |
+| `SEED_DEMO_DATA` | `false` | Must be off. Startup also fails if the database contains any of the demo accounts. |
+| `ALLOW_PASSWORD_LOGIN` | `false` | Leave off; use Google Sign-In. |
+| `MEDIA_SIGNING_KEY` | Development: a random key saved once in `MEDIA_DIR/.dev-media-signing-key` (owner-only) and shared by the API and workers. Test: a new random key per run. | Required, at least 32 characters (`openssl rand -base64 48`). There is no built-in fallback. |
+
+**Uploads are measured on the server.** After the file is stored, `ffprobe` (or the bundled ffmpeg when ffprobe isn't installed) checks the container (MP4/MOV or WebM), the video codec (H.264, HEVC, VP8, VP9, AV1, MPEG-4 or ProRes), that there is an audio stream, that the first frame decodes, and that the real duration is 30 seconds to 3 hours. Rejected files are deleted (`415 UNSUPPORTED_MEDIA`, `422 SOURCE_TOO_SHORT`/`SOURCE_TOO_LONG`/`MEDIA_PROBE_FAILED`). The measured duration replaces the one the browser reported, and the processing-minutes quota and charge use it.
+
+**Monthly AI allowance.** Regenerating moments, writing or rewriting a Story script, and each Story scene or full preview use one AI action. Each creator gets `AI_MONTHLY_ACTIONS` per calendar month (UTC, default 100; `users.ai_limit_monthly` overrides it per user; unlimited-usage users have no cap). Over the allowance the request returns `402 AI_LIMIT_REACHED`. A request refused before any AI work starts (rate limit, a job already running, a stale edit) is not charged; a Story script request is charged even when the model's answer is rejected, because its tokens were spent. Regenerating moments is also limited to 3 per minute, Story scripts to 6 and previews to 30. The first analysis of an upload is covered by its processing minutes. Token usage from every highlight and Story script model call (including failed ones) is stored in `ai_usage`, and `GET /v1/usage` and the Usage page show this month's actions and tokens.
+
+**Retention runs on a schedule.** The API deletes expired sources (24 hours after processing), renders (7 days) and analyses (30 days) every `RETENTION_INTERVAL_SECONDS` (default 300; `0` turns the schedule off), as well as on requests.
+
+**No URL import.** Sources are uploaded files only; the YouTube import and its yt-dlp dependency were removed.
+
 ## Authentication
 
-Browsers sign in with **Google** (when configured) or, while `ALLOW_PASSWORD_LOGIN=true` (the default, for the demo accounts and local development), with email and password. Turn password login off in production.
+Browsers sign in with **Google** (when configured) or, only while `ALLOW_PASSWORD_LOGIN=true` (off by default; for the demo accounts and local development), with email and password. Failed password logins are throttled: 5 failures for one email within 15 minutes lock that email, and 20 from one IP lock that IP, each for 15 minutes (`429 LOGIN_LOCKED` with `Retry-After`). Behind a reverse proxy, run uvicorn with `--proxy-headers` (and `--forwarded-allow-ips`) so the client IP is the visitor's, not the proxy's.
 
 **Google Sign-In** is the OpenID Connect authorization-code flow with PKCE (`app/google_auth.py`):
 
@@ -104,6 +122,7 @@ Captions are built from the stored transcript's word timestamps; they never trig
 
 1. **Chunking** (`app/captions/chunking.py`): the clip's words (those whose midpoint lies in the clip) are grouped into chunks of 1–3 words that fit at most 2 lines of about 15 characters. A chunk ends after punctuation (`. , ! ? ; :`), before a pause of 0.35 s or more, or when the next word would not fit; words are never split, and a single long word may take a line alone. Each chunk runs from its first word's start to its last word's end, extended to at least 0.3 s into neighbouring silence without overlapping. Filler words (`um`, `uh`, `er`, `hmm`…) are dropped by default. All of these rules are `ChunkOptions` defaults.
 2. **Editing**: `GET /v1/projects/{id}/clips/{clipId}/captions` returns the clip's caption track, derived on the fly until it is first saved. `PATCH` the same path to change the style (`preset`), toggle `keepFillers`, replace the words (`chunks` — fix typos, nudge timing), or `reset` to the transcript. Edited words must stay in order, non-overlapping and inside the clip; chunk timing is recomputed from them. If the text of a chunk changes word count, the editor spreads the new words over the chunk's original time span and marks them `estimated`. Correcting the transcript afterwards marks a saved track `stale`; reset rebuilds it. Changing filler handling on an edited track requires a reset, because it re-chunks the words.
+3. **Clip length**: `PATCH /v1/projects/{id}/clips/{clipId}` with `start` and `end` (seconds in the source) moves a suggested clip; `reset: true` restores the AI's timing. The clip keeps the AI's original times as `aiStart`/`aiEnd` until it is reset, renders use the new range, and its captions are rebuilt from the transcript for it (keeping style and filler choice). Clips must be 3–180 s and are clamped to the source. Hand-edited captions are only replaced with `resetCaptions: true`; otherwise the request fails with `409 CAPTIONS_EDITED`, so the editor can ask first.
 3. **Rendering** (`app/captions/formats.py`): an ASS file on a 1080×1920 canvas has one event per word. The whole chunk is shown and the word being spoken gets the active colour (and optional pop scale), so exactly one word is highlighted at a time. The renderer burns it in with libass, using only the bundled fonts in `app/captions/fonts/` (Montserrat, SIL Open Font License). Lines are measured with the font's glyph widths and shrunk if they would leave the safe zone. Each render stores a snapshot of its captions; the project downloads then include matching `.srt` (plain cues, one per chunk) and `.ass` files for that render.
 4. **Preview**: the editor overlays the same chunks on the source video in the browser, following the video clock each animation frame, with the preset's colours and sizes.
 
@@ -132,7 +151,7 @@ Requests use `client.beta.messages.create` with effort `HIGHLIGHT_EFFORT` (defau
 
 ### Changing the model or prompt
 
-- **Model**: set `HIGHLIGHT_MODEL` (default `claude-opus-5-5`; e.g. `claude-sonnet-5-5` is cheaper, `claude-haiku-5-5` cheapest) and restart `make run`. The model name is saved with every analysis run. Add a new model's prices to `PRICES` in `app/llm.py` for cost logging (unknown models log tokens only), and to `FALLBACK_MODELS` only if it accepts server-side fallbacks. Tune `HIGHLIGHT_EFFORT` alongside the model: lower effort is faster and cheaper.
+- **Model**: set `HIGHLIGHT_MODEL` (default `claude-opus-5-5`; e.g. `claude-sonnet-5-5` is cheaper, `claude-haiku-5-5` cheapest) and restart `make run`. The model name is saved with every analysis run. Add a new model's prices to `PRICES` in `app/llm.py` for cost logging (unknown models log tokens only), and to `FALLBACK_MODELS` only if it accepts server-side fallbacks. Tune `HIGHLIGHT_EFFORT` alongside the model: lower effort is faster and cheaper. To use OpenAI instead of Claude, prefix the model with `openai:` (e.g. `HIGHLIGHT_MODEL=openai:gpt-5.5`, or `openai:gpt-5.4-mini` for cheaper); it uses `OPENAI_API_KEY` and the Responses API (`app/llm_openai.py`). Effort `xhigh`/`max` map to OpenAI's `high`, and OpenAI calls log tokens only (no prices).
 - **Prompt**: edit `SYSTEM`, `GUIDANCE`, `RETRY` or `RERANK_SYSTEM` in `app/highlights/prompt.py`, keeping the `{min_seconds}`, `{max_seconds}` and `{count}` placeholders and the output schema in sync with `parse_candidates`. Bump `PROMPT_VERSION`; it is stored with each run (shown as *prompt* in the suggestions footer) so results can be traced to the prompt that produced them.
 - **Clip length / count**: `highlight_min_seconds` / `highlight_max_seconds` in `app/config.py` and `HIGHLIGHT_CANDIDATES`; the prompt and validation both read them.
 - Run `make test` afterwards: `tests/test_highlights.py` covers validation, snapping, retries, windowing, signals and the request shape with a mocked LLM.
@@ -170,7 +189,7 @@ Story Mode turns a topic ("a lighthouse keeper who finds a message in a bottle")
    - Each call logs latency, tokens and cost, and the usage is saved in the document.
    - A script typically takes 10–20 s and about $0.03–0.04 with `claude-opus-5-5` at medium effort. Generation is limited to 6 per creator per minute.
 
-Settings: `STORY_MODEL` (default `claude-opus-5-5`; `demo` writes a canned script offline), `STORY_EFFORT` (default `medium`) and `STORY_FALLBACKS`. They use the same Claude credentials and shared client (`app/llm.py`) as highlight detection.
+Settings: `STORY_MODEL` (default `claude-opus-5-5`; `demo` writes a canned script offline), `STORY_EFFORT` (default `medium`) and `STORY_FALLBACKS`. They use the same credentials and shared client (`app/llm.py`) as highlight detection; `STORY_MODEL=openai:<model>` uses OpenAI the same way.
 
 ### Voiceover
 
@@ -203,7 +222,7 @@ Settings: `STORY_MODEL` (default `claude-opus-5-5`; `demo` writes a canned scrip
 
 ### Background, captions, music and render
 
-`POST /v1/stories/{id}/render` takes `{revision, background, music, captionPreset, captions, titleCard}` and queues the render, which the processing worker turns into a finished Short. It needs a current voice: `VOICE_REQUIRED` if there is none, `VOICE_STALE` if the narration changed since. `GET /v1/story-assets` lists what can be picked; `GET /v1/stories/{id}/renders` lists the results with playback and download links.
+`POST /v1/stories/{id}/render` takes `{revision, background, music, captionPreset, captions, titleCard, voiceStale}` and queues the render, which the processing worker turns into a finished Short. Every included scene needs a voice that matches its current text and voice: without `voiceStale: true` the render is refused with `VOICE_REQUIRED` (nothing voiced yet) or `VOICE_STALE` (a scene changed since); with it, the render speaks those scenes first. `GET /v1/story-assets` lists what can be picked; `GET /v1/stories/{id}/renders` lists the results with playback and download links.
 
 1. **Backgrounds** (`app/story/visuals.py`, `GET /v1/story-assets`):
    - **Bundled loops:** five original loops generated by FFmpeg on first use (slow drifting gradients with film grain, played forward then backward so they loop seamlessly). They are about 1–2 MB each, cached under `MEDIA_DIR/story-cache/backgrounds/`, with no stock footage involved. Each genre preselects one (`default_background` in its template).
@@ -223,10 +242,11 @@ Settings: `STORY_MODEL` (default `claude-opus-5-5`; `demo` writes a canned scrip
    - Each track is measured, then set **18 dB under the narration** (−32 LUFS under the −14 LUFS voice).
    - After the last word it swells back up by 8 dB and fades out, and it loops if it's shorter than the Short.
    - Ducking follows the voice timeline instead of a sidechain compressor: scenes are only 0.25 s apart, and a compressor would pump in every pause.
-5. **Render** (`app/story/render.py`): one FFmpeg pass, with background, voice, music and burned-in captions through the same caption working directory as clip renders.
-   - Output: 1080×1920, 30 fps, H.264 (yuv420p, CRF 21) and 48 kHz stereo AAC at 192 kb/s, with `+faststart`.
-   - Length: the voiceover plus a 0.8 s outro, kept at or under 60 s whenever the voice is.
-   - A 45 s Short renders in about 3 s on Apple silicon.
+5. **Render** (`app/story/pipeline.py`): scene by scene, then joined. See [Scene editor](#scene-editor) for how the clips are cached.
+   - Each included scene becomes its own clip: its picture with pan/zoom (or the looping background), its stretch of voice and its burned-in captions. A clip lasts its speech plus the 0.25 s pause, rounded up to whole frames.
+   - The clips are joined without re-encoding, with hard cuts between scenes. The first 2 seconds are re-encoded with the title card, and a 0.8 s outro of the last scene's picture follows, kept at or under 60 s whenever the voice is.
+   - The audio track is built once from the scenes' cached speech, normalized to about −14 LUFS and mixed with the music.
+   - Output: 1080×1920, 30 fps, H.264 (yuv420p, CRF 21, no B-frames so the parts join cleanly) and 48 kHz stereo AAC at 192 kb/s, with `+faststart`.
 6. **Where renders live:** each render is an ordinary `RenderRecord` on a hidden project (`sourceType: "story"`, left out of `GET /v1/projects`). Downloads, SRT/ASS exports, render retention (`render_retention_days`) and **Review & publish** therefore work unchanged.
    - The publishing-copy context is the narration itself, marked as verified, so creators can generate platform copy without a transcript review.
    - Deleting the story deletes its renders and cancels queued posts, as deleting a project does.
@@ -240,14 +260,14 @@ Measured end to end with no mocks (a topic → `claude-opus-5-5` → Kokoro `bm_
 
 ### AI pictures per scene (v2)
 
-Choose **AI pictures** as the background (`{"kind": "ai", "id": "flux"}`) and every scene gets its own picture, drawn from its `visual_description`. Each picture is shown with a slow pan or zoom, and the pictures crossfade at scene boundaries.
+Choose **AI pictures** as the background (`{"kind": "ai", "id": "flux"}`) and every scene without its own image gets a picture drawn from its `visual_description`, shown with a slow pan or zoom.
 
 1. **Prompts** (`app/story/scene_images.py`) combine:
    - the scene's description and mood;
    - the genre's `image_style` (e.g. mystery: *moody cinematic film still, fog and deep shadows, muted teal and amber palette*);
    - fixed rules: a vertical composition with room for captions, no text or logos, and no real or famous people.
 
-   Every scene uses the same base seed, offset per scene, so a story's pictures look like one film.
+   Every scene uses the same base seed, offset by the scene's id (not its position), so a story's pictures look like one film and reordering keeps every picture. *Regenerate* on a scene rolls a new seed for that scene only.
 2. **Engines** (`app/story/images/`):
    - **FLUX.1-schnell**, the default (`STORY_IMAGE_PROVIDER=flux`). It's free and local on Apple silicon via mflux, Apache-2.0 licensed, and installed by `make install` (the `images` extra).
      - The first picture downloads a 4-bit build of about 9.6 GB (`FLUX_MODEL`, default `mflux-community/flux-1-schnell-mflux-q4`).
@@ -256,20 +276,68 @@ Choose **AI pictures** as the background (`{"kind": "ai", "id": "flux"}`) and ev
      - `OPENAI_IMAGE_SIZE` (default `1024x1536`) and `OPENAI_IMAGE_QUALITY` (default `medium`) are passed through as-is. Check them against OpenAI's current docs: this adapter has been tested only against a mocked API.
      - Set `OPENAI_COST_PER_IMAGE` to your price for the cost logs.
    - **Demo** draws gradients instead of AI pictures, for tests and offline use. It's shown only when it's the default.
-3. **Motion** (`visuals.SceneImagesBackground`, one FFmpeg pass with the rest of the render):
-   - Each shot runs from its scene's start to the next scene's start, so the pauses are covered.
-   - The motions cycle through a push in, a pull out, a drift right and a drift up, using `zoompan` on a 1.5× overscanned frame so the motion stays smooth.
-   - Shots crossfade for 0.5 s exactly at each scene start; the total length matches the Short to the frame.
+3. **Motion** (`app/story/pipeline.py`):
+   - Each picture fills its scene's clip with `zoompan` on a 1.5× overscanned frame, so the motion stays smooth.
+   - The motion comes from the scene's visual style: a push in, a pull out, a drift right, a drift up, none, or *varied*, which picks one by scene id.
    - Pictures are lightly darkened so captions stay readable.
 4. **Cache:** pictures are cached by engine, model, size, prompt and seed (`MEDIA_DIR/story-cache/images/`).
    - Re-rendering, or changing the music, captions or title card, reuses them.
    - Editing one scene's *What we see* redraws only that scene.
    - `newImages: true` (*Draw new pictures* in the editor) re-rolls every seed.
 5. **Progress and errors:**
-   - While pictures are drawn, `renderJob.progress` runs from 0 to 0.9, and the editor shows *Drawing scene pictures… 40%*. The final encode is the last 10%.
+   - While scenes are voiced and drawn, `renderJob.progress` runs from 0 to 0.8; joining the clips is the last 20%.
    - An engine that's busy or out of memory is retried up to 3 times (`IMAGES_UNAVAILABLE`); a refused prompt fails at once (`IMAGE_FAILED`) with the engine's message.
    - The drawing time, the number drawn and the cost are part of the story's `usage`.
 6. **Thumbnails:** after a render, `POST /v1/stories/{id}/images/links` returns 30-minute signed links to each scene's picture (`GET /v1/story-images/{story}/{scene}`), and the editor shows them above the final preview.
+
+### Scene editor
+
+The story page is a light editor for fixing what the automation got wrong: scene text, trim, order, pictures, voice and style. It is not a timeline editor. A video is the script's list of scenes; `app/story/scenes.py` adds editor fields to each one:
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | `false` leaves the scene out of previews and renders (at least one stays on) |
+| `trimStart`, `trimEnd` | Seconds into the scene's speech; snapped to whole words (a word partly outside is dropped). New narration resets them |
+| `image` | `{"assetId"}` from the story's image library, or `null` for the background or an AI picture |
+| `voicePreset`, `stylePreset` | Override the video defaults (`defaults` in the story) |
+| `take` | Bumped by *Regenerate*: a new AI picture seed and a fresh voice take for that scene only |
+
+Scene ids are stable: reordering moves scenes and never renumbers them, and saving the whole script keeps each scene's editor fields by id.
+
+**API** (all edits take the story's `revision`; each returns the story):
+
+| Call | Does |
+| --- | --- |
+| `PATCH /v1/stories/{id}/scenes/{scene}` | Edit any of the fields above, plus `narration`, `visual_description`, `mood` |
+| `PUT /v1/stories/{id}/scene-order` | `{"order": [ids]}`; never re-renders a scene |
+| `POST …/scenes/{scene}/duplicate`, `DELETE …/scenes/{scene}?revision=` | Duplicate after itself; delete |
+| `POST …/scenes/{scene}/undo` | Restore the scene's previous version (last 20 kept per scene), with its cached outputs |
+| `POST …/scenes/{scene}/regenerate` | New take of one scene, queued for a preview |
+| `POST …/scenes/{scene}/preview`, `POST /v1/stories/{id}/preview` | Queue a 540×960 preview of one scene, or of the whole video |
+| `PATCH /v1/stories/{id}/settings` | Title, hook, default voice and style presets, background, music, caption style, captions, title card |
+| `POST /v1/stories/{id}/voice-sample` | `{"preset", "sceneId"}`: speaks the scene's first sentence (or a fixed line) and returns a link |
+| `GET`/`POST /v1/stories/{id}/images` | The image library; upload an image |
+| `GET /v1/story-presets` | Voice and style presets, with availability |
+
+The story also returns, per scene in `scenes`: word count and estimated seconds, voice state (`ready`, `stale` after a text or voice change, `missing`, `none`), the speech length and trimmed length, each word with its time and whether the trim keeps it, the thumbnail, the image's source and licence, the preview state and link, the last preview error and how many undo steps there are. `totalSeconds` is the video's length.
+
+**Never reusing old audio:** a scene's speech is looked up by a hash of its text, voice and take, so changed text can only ever find its own audio. The `stale` flag is what the editor shows; nothing silently falls back to the old take.
+
+**Caching** (`MEDIA_DIR/story-cache/segments/` and `previews/`): a scene's clip is keyed by its speech, trim, picture, style, captions setting, quality and length, and by nothing about its position.
+- Editing one scene re-renders that scene only; changing the default voice or style re-renders the scenes that follow the default.
+- Reordering re-renders no scene; only the 2-second title head and the outro are redone if the first or last scene changes.
+- Undo puts back an earlier version whose clip is usually still cached.
+- `lastAssembly` in the story document records which scene clips the last render encoded and which came from the cache.
+
+**Previews** run in the processing worker with status `previewing`, which does not lock editing and does not change the story's revision, so autosave keeps working while they run. Queued previews wait while a voice or render job runs, then continue. A failed preview is reported on its scene (`error`) and the queue carries on.
+
+**Presets** are JSON: `app/story/presets/voices.json` (provider, voice, speed) and `styles.json` (caption preset, optional `font`, `textColor` and `activeColor`, and `motion`). Set `STORY_PRESETS_DIR` to a folder with your own `voices.json` and/or `styles.json` to replace them. They are validated when the server starts, and a bad file fails startup with the reason. The demo voices are listed only when `STORY_TTS_PROVIDER=demo`.
+
+**Images:**
+- Uploads (`POST /v1/stories/{id}/images`, the raw PNG, JPEG or WebP as the body, up to 15 MB) must confirm the rights (`rightsConfirmed=true`) and name a licence: `own`, `licensed` or `cc-by` (both need `credit`), or `cc0`. An optional `sourceUrl` is stored as given; nothing is fetched.
+- Each upload is decoded and re-encoded as a PNG of at most 2,160 px on its long side and at least 320 px on its short side, which drops its metadata (EXIF, GPS). Its SHA-256, size, licence, credit and uploader are kept in the story's `assets`.
+- AI pictures drawn for the story can be picked for another scene; picking one copies it into the library with licence `ai-generated` and the engine's name.
+- A story holds at most 60 images. They live in `MEDIA_DIR/stories/<id>/assets/` and are deleted with the story or account. Images, previews and samples are served through 30-to-60-minute signed links (`/v1/story-files/…`).
 
 ### Adding an image provider
 
@@ -279,14 +347,14 @@ Subclass `ImageProvider` (`app/story/images/base.py`) and register it in `PROVID
 - Raise `ImageUnavailable` for failures worth retrying and `ImageFailed` for refused prompts.
 - Bump `version` when its output for the same prompt and seed changes.
 
-Prompts, caching, motion, crossfades, cost logging and thumbnails are handled for every provider. `tests/test_story_images.py` tests an HTTP provider against a mocked API.
+Prompts, caching, motion, cost logging and thumbnails are handled for every provider. `tests/test_story_images.py` tests an HTTP provider against a mocked API.
 
 ### Cost, time and cache
 
 - **Every step reports its own figures.** Each story's `usage` has the latest run of each step plus a running total, and the editor shows them under the stepper:
   - **Script:** seconds, input/output/cached tokens and cost; a cache hit is marked `cached` and is free.
   - **Voice:** seconds, characters and *billed* (uncached) characters, and cost.
-  - **Render:** seconds; rendering is local, so it's free.
+  - **Render:** seconds; rendering is local, so it's free. Voice samples with a paid engine add their cost to the total.
   - **Total:** `totalCostUsd` adds up every paid call the story has made, including regenerations.
 - **The same figures go to the logs,** one line per LLM call and per finished step, e.g.:
   - `Story script written in 22.0s (mystery, 45s); LLM 1 call(s), … $0.0406`
@@ -352,13 +420,61 @@ It's discovered automatically and appears in `GET /v1/story-genres`, ordered by 
 - `app/transcription/`: faster-whisper transcriber, optional WhisperX alignment, transcript cache.
 - `app/jobs/worker.py`: leased processing worker for real transcription and analysis.
 - `app/llm.py`: shared Claude client (structured JSON output, prompt caching, error mapping, token and cost logging) and the retry-once helper.
-- `app/story/`: Story Mode genre templates, script prompt, validation and timing, content-hash cache, story service; `tts/` voice providers, `audio.py` scene joining and loudness, `timing.py` word timings, `voice.py` the voiceover pipeline, `visuals.py` backgrounds (loops and pan/zoom scene pictures), `images/` AI image providers, `scene_images.py` per-scene prompts and picture cache, `titlecard.py` title card and captions, `music.py` music bed, `render.py` the single-pass render, `worker.py` background voice and render jobs.
+- `app/story/`: Story Mode genre templates, script prompt, validation and timing, content-hash cache, story service; `tts/` voice providers, `audio.py` scene joining and loudness, `timing.py` word timings, `voice.py` the voiceover pipeline, `visuals.py` looping backgrounds, `images/` AI image providers, `scene_images.py` per-scene prompts and picture cache, `titlecard.py` title card and captions, `music.py` music bed, `scenes.py` the scene editor's edits and undo, `presets/` voice and style presets (JSON), `production.py` turning scenes into render plans, `pipeline.py` per-scene clips, previews and the final join, `worker.py` background voice, render and preview jobs.
 - `app/highlights/`: Claude prompt, candidate validation and sentence snapping, transcript windows, optional loudness/scene signals.
 - `app/captions/`: chunking, presets, glyph measurement, ASS/SRT writers and caption-track service; `app/routers/captions.py` exposes presets and per-clip tracks.
-- `app/youtube.py`: supported YouTube URL validation and bounded video download.
 - `app/auth.py`, `app/models.py`, `app/config.py`, `app/main.py`: authentication, schemas, settings, and app lifecycle.
 
 Run `make test` and `make lint` from the repository root. Worker and transcription tests use a fake transcriber and highlight tests a mocked LLM; neither Whisper nor the Claude API runs in the test suite. Tests cover the existing and social routes, source and rendered video range streaming, render storage and cleanup, restart persistence, multi-instance access, concurrency, transaction rollback, foreign keys, idempotency, usage, and PostgreSQL DDL compilation. `make test-frontend` also runs an isolated live HTTP integration test.
+
+## Clipper Mode (campaigns)
+
+For paid clipping campaigns (Content Rewards / Whop, Vyro, Clipping.net). Built so far: campaigns, brief drafts, compliance, fingerprints, accounts and the posting gate. Submissions, views and earnings come next.
+
+- **Campaigns** (`/v1/campaigns`) store the brief's rules: CPM, max payout per clip, minimum views, allowed platforms, required caption text, #hashtags, @mentions and links, the disclosure (text, caption and/or on screen, how many seconds), banned styles, clip length, pre-approval, posts per clip per account, status and notes.
+- **Brief drafts.** `POST /v1/campaign-briefs` sends the pasted brief to `CAMPAIGN_MODEL` (default `claude-opus-5-5`; `openai:<model>` also works) as quoted data and returns a draft with the fields it `found`, the ones `missing`, and notes on anything ambiguous or invalid. It never saves: the creator reviews the form and saves with `POST /v1/campaigns`. Each draft uses one monthly AI action.
+- **Footage** is uploaded videos only (`POST /v1/campaigns/{id}/sources`). A video is footage for one campaign, and every clip cut from it is checked against that campaign.
+- **Compliance.** `POST /v1/campaigns/{id}/check` returns each rule as pass, fail or manual with the reason. Before render (a project and clip): source, length, and the on-screen disclosure setting. Before posting (a render, platform and caption): also 9:16, allowed platform, required caption elements, caption disclosure, the burned-in disclosure covering the first seconds, and an active campaign; banned styles and pre-approval are manual reminders. Rendering campaign footage that would break the brief returns `422 COMPLIANCE_FAILED`. `burnDisclosure: true` on a render adds the disclosure as a boxed caption at the top for the first seconds, and the render records `{text, start, end}`.
+- **Fingerprints.** Every render stores its source range and one 64-bit perceptual hash (dHash of a 9×8 grayscale frame) per second, in `clip_fingerprints`, kept after the file expires. Two clips are near-identical when their source ranges overlap by at least 80% of the shorter clip, or their hashes match (Hamming distance ≤ 10) on at least 90% of the shorter clip's seconds at some offset within ±2 s (`app/campaigns/fingerprint.py`).
+- **Accounts.** `POST /v1/campaigns/{id}/accounts` maps a connected account (posts through the API) or a handle you post from by hand. Several accounts can be connected per platform (Social Accounts → *Connect another*; `PATCH /v1/social-accounts/{platform}/{accountId}` sets a label, `DELETE /v1/social-accounts/{platform}?accountId=` disconnects one). Auto-post settings can name the account per platform; otherwise the oldest is used.
+- **The posting gate** (`app/campaigns/gate.py`) runs for API publishing (now, scheduled, and the auto-post hand-off) and for manual posts. For campaign footage it requires every brief rule, a mapped account, no near-identical clip posted for another campaign, and fewer posts of this clip (or a near-identical one, e.g. a re-render) on that account than the repost limit. Failed or canceled API posts don't count. A failure returns `422 COMPLIANCE_FAILED` naming each broken rule; nothing is queued.
+- **Manual posting** (for platforms where API posting isn't approved yet): `POST /v1/campaigns/{id}/manual-export` returns the MP4 link and a caption made from the saved copy plus every required element it lacks (disclosure first), with its check. After posting, `POST /v1/campaigns/{id}/posts` logs the live URL (checked against the platform's post URL format, never logged twice) after the same gate. `GET /v1/campaigns/{id}/posts` lists API and manual posts.
+- **No fake engagement.** The app only publishes your clips and reads their status: no liking, following, commenting, reposting or view buying. `tests/test_no_engagement.py` fails if an adapter gains another method, a scope beyond the reviewed list, or any such endpoint or wording appears in the code.
+- Deleting a project removes it from its campaign; deleting the account deletes the campaigns, accounts, posts and fingerprints.
+
+## Clip Factory
+
+A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make factory` (with `PROCESSING_MODE=local`) in the evening: it scans watched folders, transcribes and mines new footage, renders variants and checks them, tracks scheduled posts and pulls views, pass after pass, until 07:00 (`make factory UNTIL=06:30`, or `UNTIL=` to run nonstop). Then it prints the morning summary: clips ready for review, spend against the caps, open alerts and the to-do list. All six phases are built: intake and batch generation, automatic QA, the review queue, scheduling and submission, the learning loop, and ops. `python -m app.factory --digest` prints today's to-do list (for a morning cron or notification).
+
+- **Watched folders** (`/v1/factory/folders`): a local folder under `WATCH_FOLDER_ROOT` (default `~/ClipFactory`; never inside `MEDIA_DIR`), or an S3/DigitalOcean Spaces bucket and prefix (needs `boto3` — `uv sync --extra kms` — and the usual `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`). New MP4, MOV and WebM files are identified by SHA-256, so a file is imported once however it's renamed or copied; S3 objects already seen (key + ETag) aren't downloaded again. Each import goes through the same ffprobe check as uploads, uses processing minutes, becomes the campaign's footage and is queued. One source processes at a time per creator; the rest wait.
+- **Transcribe once.** Transcripts are cached by file content (the existing transcription cache), so a source is never transcribed twice.
+- **Moment mining** replaces the normal highlight pass for factory footage. `MINING_MODEL` (default `claude-haiku-5-5`) proposes `FACTORY_CANDIDATES` (15–30, default 20) candidates with hook, clarity and campaign-fit scores and on-screen hook lines; they are snapped to whole sentences inside the campaign's length bounds; length fit is computed. Only the top `FACTORY_ESCALATE_TOP` (default 5) are rescored by `MINING_ESCALATION_MODEL` (default `claude-opus-5-5`). Score = 35% hook + 25% clarity + 25% campaign fit + 15% length fit. Moments are stored with scores, reasons and tier, and also as the project's suggestions. Token use is recorded per creator and as cost.
+- **Variants.** The top `FACTORY_RENDER_TOP` (default 6) moments per source are approved for rendering automatically; more can be approved (`POST /v1/factory/moments/{id}/approve`). Each gets `FACTORY_VARIANTS` (default 3) variants that differ in on-screen hook line, caption style, length and opening. They cut the same stretch of footage, so fingerprinting treats them as one clip: you pick one in review, and only one can be scheduled. They are alternatives, not copies to post separately.
+- **Render pool.** `RENDER_CONCURRENCY` (default 2) workers claim variants one at a time (leased, retried once), refuse any that would break the brief, render with the hook line, captions and any required disclosure burned in, and save a normal render with its fingerprint. `RENDER_BACKEND=local` runs FFmpeg here; `RENDER_BACKEND=hf` runs the identical FFmpeg command on Hugging Face Jobs (`uv sync --extra hf`, `HF_TOKEN`, `HF_JOB_FLAVOR` default `cpu-upgrade`, `HF_JOB_IMAGE` default `jrottenberg/ffmpeg:6.1-ubuntu`, `HF_JOB_PRICE_PER_HOUR` for cost, default $0.03 — the listed `cpu-upgrade` price). It uploads only the needed stretch of footage through a job volume and syncs the result back. The HF backend is tested with a stand-in client against the installed `huggingface_hub` API; it has not been run on the live service. Render time and cost are stored per variant and in `factory_costs`.
+- **Automatic QA** (`app/factory/qa.py`) checks every rendered variant and records each result in `qa_results` (`GET /v1/factory/variants/{id}/qa`):
+  - *brief*: the campaign's render rules (footage, length, 9:16, on-screen disclosure);
+  - *duplicate*: not near-identical to footage of another campaign, posted or not;
+  - *disclosure_ocr*: Tesseract (`brew install tesseract`) must read the disclosure on at least 2 of 3 frames in its window; without Tesseract the render's burned-in record is checked and the result says OCR was unavailable;
+  - *legibility*: caption size (≥ 60 px), text/outline contrast (WCAG 4.5:1), and the disclosure band, hook line and captions inside the platforms' shared safe zone (`captions/presets.SAFE_ZONE`) without overlapping. The disclosure now sits 250 px and the hook 400 px from the top, below the apps' top bar;
+  - *loudness*: −14 LUFS ±1 and true peak ≤ −1 dBTP, fixed in place with two-pass `loudnorm` (video copied, so the fingerprint is unchanged);
+  - *black_silence*: no black opening, ≤ 1 s of black and ≤ 2 s of silence.
+
+  A disclosure or legibility failure is re-rendered once automatically (legibility with the default caption style; the failed render and its fingerprint are deleted). Any other failure, or a second one, discards the variant with its reasons. Passed variants go on to review.
+- **Review queue** (`GET /v1/factory/review?campaignId=`): moments with at least one QA-passed cut, best score first, with signed video links and today's pace (decisions, median seconds per clip). `POST /v1/factory/review/{momentId}` approves one cut (`variantId`; the other cuts become `not_chosen`, so only one cut of a moment can be scheduled) or rejects the moment with a quick `reason` (`weak_hook`, `unclear`, `off_brief`, `bad_cut`, `audio`, `visual`, `boring`, `other`). Deciding again replaces the earlier decision. `POST /v1/factory/variants/{id}/edit` changes a cut's hook line or caption style; it is re-rendered, QA'd again, and the moment returns to the queue. Every decision is kept in `review_decisions` with the time the clip was on screen, for the learning loop.
+- **Posting limits are mandatory.** Every account mapped to a campaign (a connected account, or a platform + handle posted from by hand) needs a daily cap (1–25), a minimum spacing (≥ 15 minutes) and a posting window in its time zone, set with `PUT /v1/factory/accounts/limits` (`GET /v1/factory/accounts` lists accounts, their limits and suggested values: 3 a day, 3 hours apart, 08:00–22:00). Nothing is scheduled on an account without them. Limits are per account across all campaigns, and count Clipper Mode posts made outside the factory too.
+- **Scheduling** (`POST /v1/factory/schedule/plan {horizonDays}`): each approved cut not yet scheduled goes to an account the brief allows, at the earliest time inside its window that keeps its daily cap and spacing. Campaigns whose budget is running low get first pick; a used-up budget, a paused campaign, or no mapped account skips the cut with the reason. Each slot passes the Clipper Mode posting gate (brief, mapped account, no near-identical clip in another campaign, repost limit) before it is created. Captions are built per platform from the hook line and the brief's required text, mentions, links, hashtags and caption disclosure (X is refused if they don't fit 280 characters).
+- **API or manual.** A slot is posted through the platform API (a scheduled publish job, which re-runs the gate) only where the app posts publicly: YouTube once `YOUTUBE_PUBLISHING_VERIFIED`, TikTok once `TIKTOK_PUBLISHING_AUDITED` and with TikTok consent saved in posting settings, X and Instagram — and never for pre-approval campaigns. Otherwise it is a **manual bundle** (`GET /v1/factory/slots/{id}/bundle`: MP4 link, the exact caption and a checklist); paste the live link back with `POST /v1/factory/slots/{id}/live`, which logs it through the same gate. `make factory` marks API slots posted or failed as their jobs finish.
+- **Submissions.** Every live post becomes a submission "ready" to submit to its campaign (`GET /v1/factory/schedule` lists them with the campaign link); `PATCH /v1/factory/submissions/{id}` marks it submitted, then approved, rejected (with reason) or appealed, with the payout. Submitting on Content Rewards, Vyro or Clipping.net stays a manual step.
+- **Budgets.** `PUT /v1/factory/campaigns/{id}/budget {remainingUsd, alertBelowUsd}`; campaigns at or under their warning level are flagged (and scheduled first), used-up ones aren't scheduled. `GET /v1/factory/digest` (and `--digest`) lists manual posts due in 24 hours, posts to submit, budget alerts and approved clips still waiting.
+- **Views.** `make factory` reads views of live posts from connected accounts through official read APIs, every 6 hours for 30 days: YouTube views with the existing `youtube.readonly` permission; YouTube average view percentage with `METRICS_YOUTUBE_RETENTION=true` (adds `yt-analytics.readonly`); TikTok with `METRICS_TIKTOK=true` (adds `video.list`); Instagram with `METRICS_INSTAGRAM=true` (adds `instagram_business_manage_insights`); X with `METRICS_X=true` (paid API reads). Turning a flag on means reconnecting that account to grant the new read-only permission. Posts made from a handle that isn't connected, or anything else, take typed-in views: `POST /v1/factory/submissions/{id}/views {views}`.
+- **Earnings and time.** Estimated earnings are $0 below the campaign's minimum views, otherwise views ÷ 1000 × CPM, capped per clip; an entered payout replaces the estimate. `POST /v1/factory/timer/start {campaignId}` / `POST /v1/factory/timer/stop` track time per campaign (one timer at a time).
+- **Report** (`GET /v1/factory/report?days=7`, the Report screen): earnings per hour per campaign, review and submission approval rates, rejection reasons, and average views by hook type, length, caption style, platform and posting time, with each one's lift over your average.
+- **Learning.** Traits with at least 3 posts with views feed back: hook types and lengths that over- or under-perform become prompt guidance for moment mining (with your most common rejection reasons) and a score bonus of at most ±1 point out of 10; caption styles are tried in order of results. `PUT /v1/factory/preferences {minEarningsPerHour}` sets your threshold: a campaign with at least 2 tracked hours in the last 30 days earning less than that per hour is scheduled after the others and gets half as many moments rendered automatically.
+- **Cost guard.** Daily caps per creator (UTC day): `FACTORY_DAILY_AI_USD` for mining and `FACTORY_DAILY_GPU_USD` for paid renders (both default $5), overridable per creator with `PUT /v1/factory/ops/caps {dailyAiUsd, dailyGpuUsd}`. When today's spend reaches a cap the breaker opens: new footage waits (AI) and paid renders aren't started (GPU; local renders are free and never held) until the next UTC day or a higher cap. Work already running finishes, so a cap can be passed by at most one source's mining or the renders in flight. Five render failures in a row pause renders for 30 minutes (`POST /v1/factory/ops/resume-renders` resumes early).
+- **Alerts.** With `SENTRY_DSN` set, the API, worker and factory report unhandled errors, mining failures, renders out of retries, render pauses, budget trips (once per day) and crashed factory passes to Sentry, with ids only (no personal data, request bodies off). Without it they are logged. A crashed pass never stops the overnight run.
+- **Ops dashboard** (`GET /v1/factory/ops`, the Ops screen): clips in each stage from footage to paid, today's spend against the caps and the last 7 days, estimated vs paid earnings for 30 days (and what paid posts earned against their estimate), the factory process's heartbeat, and alerts.
+- `GET /v1/factory` shows folders, footage, clips per stage (including QA passed/discarded) and today's spend; `GET /v1/factory/projects/{id}/moments` lists moments with their variants and QA status.
+- **Hard rules** in tests: no browser automation, anti-detect, proxy or account-farm code (`tests/test_no_engagement.py`), plus the Clipper Mode posting gate.
 
 ## Social publishing
 

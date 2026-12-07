@@ -11,7 +11,7 @@ make frontend         # web app on http://127.0.0.1:3000, in a second terminal
 make worker           # social publishing worker, only if publishing is configured
 ```
 
-Set `ANTHROPIC_API_KEY` for highlight detection, or `HIGHLIGHT_MODEL=demo` to try it without one. Run `make help` for every target. Check changes with `make lint`, `make test` and `make test-frontend`.
+Set `ANTHROPIC_API_KEY` for highlight detection, or `HIGHLIGHT_MODEL=demo` to try it without one. Demo accounts and password sign-in are off by default: for a local demo, put `SEED_DEMO_DATA=true` and `ALLOW_PASSWORD_LOGIN=true` in `backend/.env` (never in production; see [Security defaults](backend/README.md#security-defaults)). Run `make help` for every target. Check changes with `make lint`, `make test` and `make test-frontend`.
 
 ## Documentation
 

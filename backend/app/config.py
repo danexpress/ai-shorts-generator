@@ -1,10 +1,48 @@
 import os
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
+
+ENVIRONMENTS = ("development", "test", "production")
+DEV_KEY_FILE = ".dev-media-signing-key"
+MIN_SIGNING_KEY_LENGTH = 32
+
+
+class ConfigError(RuntimeError):
+    """The configuration is unsafe or invalid; the process must not start."""
+
+
+def flag(name: str, default: str) -> bool:
+    return os.environ.get(name, default).strip().lower() in {"1", "true", "yes"}
+
+
+def development_key(media_dir: Path) -> str:
+    """A random key shared by this machine's dev processes (API and workers).
+
+    Created once with owner-only permissions in MEDIA_DIR; never used in production.
+    """
+    media_dir.mkdir(parents=True, exist_ok=True)
+    path = media_dir / DEV_KEY_FILE
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        key = path.read_text().strip()
+        if len(key) >= MIN_SIGNING_KEY_LENGTH:
+            return key
+        path.unlink(missing_ok=True)
+        return development_key(media_dir)
+    key = secrets.token_urlsafe(48)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(key)
+    return key
 
 
 @dataclass(frozen=True)
 class Settings:
+    # development (default) | test | production. Production refuses unsafe settings.
+    app_env: str = field(
+        default_factory=lambda: os.environ.get("APP_ENV", "development").strip().lower()
+    )
     database_url: str = field(
         default_factory=lambda: os.environ.get(
             "DATABASE_URL",
@@ -18,15 +56,13 @@ class Settings:
             .resolve()
         )
     )
+    # Required in production (32+ characters). Development and test generate a random one.
     media_signing_key: str = field(
-        default_factory=lambda: os.environ.get("MEDIA_SIGNING_KEY", "local-development-media-key")
+        default_factory=lambda: os.environ.get("MEDIA_SIGNING_KEY", "").strip(), repr=False
     )
     ffmpeg_binary: str | None = field(default_factory=lambda: os.environ.get("FFMPEG_BIN"))
-    seed_demo_data: bool = field(
-        default_factory=lambda: (
-            os.environ.get("SEED_DEMO_DATA", "true").lower() in {"1", "true", "yes"}
-        )
-    )
+    # Demo users with a published password. Never allowed in production.
+    seed_demo_data: bool = field(default_factory=lambda: flag("SEED_DEMO_DATA", "false"))
     # "local" runs real transcription in `make worker`; "demo" keeps the clock-driven
     # simulator (canned transcript, no worker needed).
     processing_mode: str = field(
@@ -82,6 +118,63 @@ class Settings:
     )
     story_fallbacks: str = field(
         default_factory=lambda: os.environ.get("STORY_FALLBACKS", "default").strip().lower()
+    )
+    # Clipper Mode: reads pasted campaign briefs into a draft (Claude, or openai:<model>).
+    campaign_model: str = field(
+        default_factory=lambda: os.environ.get("CAMPAIGN_MODEL", "claude-opus-5-5").strip()
+    )
+    # Clip Factory: a cheap model finds many candidates, a strong one rescores the best.
+    mining_model: str = field(
+        default_factory=lambda: os.environ.get("MINING_MODEL", "claude-haiku-5-5").strip()
+    )
+    mining_escalation_model: str = field(
+        default_factory=lambda: os.environ.get("MINING_ESCALATION_MODEL", "claude-opus-5-5").strip()
+    )
+    mining_candidates: int = field(
+        default_factory=lambda: min(30, max(15, int(os.environ.get("FACTORY_CANDIDATES", "20"))))
+    )
+    mining_escalate_top: int = field(
+        default_factory=lambda: int(os.environ.get("FACTORY_ESCALATE_TOP", "5"))
+    )
+    # Local watched folders must be inside this directory (never inside MEDIA_DIR).
+    watch_folder_root: str = field(
+        default_factory=lambda: os.environ.get("WATCH_FOLDER_ROOT", "~/ClipFactory").strip()
+    )
+    # Moments per source approved for rendering automatically (more can be approved later).
+    factory_render_top: int = field(
+        default_factory=lambda: int(os.environ.get("FACTORY_RENDER_TOP", "6"))
+    )
+    factory_variants: int = field(
+        default_factory=lambda: max(1, int(os.environ.get("FACTORY_VARIANTS", "3")))
+    )
+    # Daily spending caps per creator (UTC day): mining AI and render compute (HF Jobs
+    # GPU/CPU). At the cap the breaker opens: no new mining or paid renders until tomorrow.
+    factory_daily_ai_usd: float = field(
+        default_factory=lambda: max(0.0, float(os.environ.get("FACTORY_DAILY_AI_USD", "5") or 0))
+    )
+    factory_daily_gpu_usd: float = field(
+        default_factory=lambda: max(0.0, float(os.environ.get("FACTORY_DAILY_GPU_USD", "5") or 0))
+    )
+    # Error alerts (Sentry). Empty: alerts are only logged.
+    sentry_dsn: str = field(default_factory=lambda: os.environ.get("SENTRY_DSN", "").strip())
+    render_concurrency: int = field(
+        default_factory=lambda: max(1, int(os.environ.get("RENDER_CONCURRENCY", "2")))
+    )
+    # local | hf (Hugging Face Jobs, pay-as-you-go; needs HF_TOKEN and huggingface_hub)
+    render_backend: str = field(
+        default_factory=lambda: os.environ.get("RENDER_BACKEND", "local").strip().lower()
+    )
+    hf_job_flavor: str = field(
+        default_factory=lambda: os.environ.get("HF_JOB_FLAVOR", "cpu-upgrade").strip()
+    )
+    hf_job_image: str = field(
+        default_factory=lambda: os.environ.get(
+            "HF_JOB_IMAGE", "jrottenberg/ffmpeg:6.1-ubuntu"
+        ).strip()
+    )
+    # Hugging Face's listed hourly price for the flavor, for cost tracking.
+    hf_job_price_per_hour: float = field(
+        default_factory=lambda: float(os.environ.get("HF_JOB_PRICE_PER_HOUR", "0.03"))
     )
     # Story Mode voiceover: kokoro (local, free) | elevenlabs (hosted) | demo (tones).
     story_tts_provider: str = field(
@@ -144,9 +237,7 @@ class Settings:
     )
     # Email/password sign-in (demo accounts, local development). Disable in production.
     allow_password_login: bool = field(
-        default_factory=lambda: (
-            os.environ.get("ALLOW_PASSWORD_LOGIN", "true").lower() in {"1", "true", "yes"}
-        )
+        default_factory=lambda: flag("ALLOW_PASSWORD_LOGIN", "false")
     )
     # Private beta: Google accounts may create a user only when their verified email
     # is invited (an existing invited user, or listed here), unless signup is open.
@@ -183,11 +274,6 @@ class Settings:
     analysis_retention_days: int = 30
     render_retention_days: int = 7
     history_retention_days: int = 90
-    youtube_import: bool = field(
-        default_factory=lambda: (
-            os.environ.get("YOUTUBE_IMPORT", "false").lower() in {"1", "true", "yes"}
-        )
-    )
     # Explicit allowlist: no wildcard origins with browser credentials.
     cors_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(
@@ -198,3 +284,30 @@ class Settings:
             if origin.strip()
         )
     )
+    # AI actions (regenerated moments, Story scripts and previews) per user per month.
+    ai_monthly_actions: int = field(
+        default_factory=lambda: int(os.environ.get("AI_MONTHLY_ACTIONS", "100"))
+    )
+    # How often the API deletes expired sources, renders and analyses (0 turns it off).
+    retention_interval_seconds: float = field(
+        default_factory=lambda: float(os.environ.get("RETENTION_INTERVAL_SECONDS", "300"))
+    )
+
+    def __post_init__(self):
+        if self.app_env not in ENVIRONMENTS:
+            raise ConfigError(f"APP_ENV must be one of {', '.join(ENVIRONMENTS)}.")
+        if self.app_env == "production":
+            if self.seed_demo_data:
+                raise ConfigError("SEED_DEMO_DATA must be off in production.")
+            if len(self.media_signing_key) < MIN_SIGNING_KEY_LENGTH:
+                raise ConfigError(
+                    "Set MEDIA_SIGNING_KEY to a random value of at least "
+                    f"{MIN_SIGNING_KEY_LENGTH} characters (for example `openssl rand -base64 48`)."
+                )
+        elif not self.media_signing_key:
+            key = (
+                secrets.token_urlsafe(48)
+                if self.app_env == "test"
+                else development_key(self.media_dir)
+            )
+            object.__setattr__(self, "media_signing_key", key)

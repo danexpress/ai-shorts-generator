@@ -24,7 +24,9 @@ from ..highlights import (
     build_model,
     find_highlights,
 )
+from ..ops import init_alerts
 from ..renderer import RendererUnavailable, ffmpeg_path
+from ..startup import check_startup
 from ..store import Store, oid
 from ..story.worker import StoryWorker
 from ..transcription import (
@@ -43,11 +45,21 @@ class Abandoned(Exception):
 
 
 class ProcessingWorker:
-    def __init__(self, database, settings, transcriber=None, clock=time.time, highlight_model=None):
+    def __init__(
+        self,
+        database,
+        settings,
+        transcriber=None,
+        clock=time.time,
+        highlight_model=None,
+        mining_models=None,
+    ):
         self.database, self.settings, self.clock = database, settings, clock
         self._transcriber = transcriber
         # Factory for a fresh highlight model per job (usage is tracked per job).
         self.highlight_model = highlight_model or (lambda: build_model(settings))
+        # Factory for the (cheap, strong) moment-mining models of a Clip Factory source.
+        self.mining_models = mining_models or (lambda: _mining_models(settings))
         self.owner = oid("pworker")[:40]
         self.heartbeat_seconds = 15
 
@@ -189,6 +201,13 @@ class ProcessingWorker:
         )
 
     def analyze(self, job_id):
+        from ..factory.pipeline import is_factory_project, mine_job
+
+        with self.database.transaction() as db:
+            job = self.owned_job(db, job_id, "analyzing")
+            factory = is_factory_project(db, job.projectId)
+        if factory:  # watched-folder footage: Clip Factory moment mining
+            return mine_job(self, job_id)
         if self.settings.highlight_model == "demo":
             return self.demo_analyze(job_id)
         started = time.monotonic()
@@ -199,6 +218,7 @@ class ProcessingWorker:
             segments, params, duration = transcript.segments, dict(job.params), p.durationSec
             upload = db.scalar(select(UploadRecord).where(UploadRecord.projectId == p.id))
             source = upload.storedName if upload else None
+            user_id = p.userId
         llm = self.highlight_model()
         try:
             signals = self.signals(source) if self.settings.highlight_signals else None
@@ -209,6 +229,8 @@ class ProcessingWorker:
         except (HighlightFailed, LLMUnavailable) as exc:
             logger.warning("Highlight detection failed for job %s: %s", job_id, exc)
             return self.fail(job_id, "analyzing", "ANALYSIS_FAILED")
+        finally:  # tokens are spent whether or not the answer was usable
+            self.record_tokens(user_id, llm)
         clips = [
             {
                 "start": h["start"],
@@ -236,6 +258,16 @@ class ProcessingWorker:
             len(clips),
             llm.usage.summary() if hasattr(llm, "usage") else "n/a",
         )
+
+    def record_tokens(self, user_id, llm):
+        """Store this job's model token usage for the creator. Never fails the job."""
+        from ..ai_usage import record_tokens
+
+        try:
+            with self.database.transaction() as db:
+                record_tokens(db, user_id, "highlights", getattr(llm, "usage", None), self.now())
+        except Exception:  # accounting must not turn a finished analysis into a failure
+            logger.exception("Could not record AI token usage for user %s", user_id)
 
     def signals(self, stored_name):
         from ..highlights.signals import extract
@@ -272,6 +304,8 @@ def main():
     settings = Settings()
     database = Database(settings.database_url)
     database.initialize()
+    check_startup(database, settings)
+    init_alerts(settings, "worker")
     stories = StoryWorker(database, settings)
     if settings.processing_mode == "demo":
         # The API simulates video processing; only Story Mode voices run here.
@@ -283,12 +317,15 @@ def main():
     if (
         worker
         and settings.highlight_model != "demo"
+        and not settings.highlight_model.startswith("openai:")
         and not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
     ):
         logger.warning(
             "No ANTHROPIC_API_KEY set: highlight detection will fail unless an `ant auth login` "
             "profile exists. Set the key, or HIGHLIGHT_MODEL=demo to use the demo analyzer."
         )
+    if worker and settings.highlight_model.startswith("openai:") and not settings.openai_api_key:
+        logger.warning("No OPENAI_API_KEY set: highlight detection with OpenAI will fail.")
     running = True
 
     def stop(*args):
@@ -313,3 +350,9 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def _mining_models(settings):
+    from ..factory.pipeline import mining_models
+
+    return mining_models(settings)

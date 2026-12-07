@@ -105,6 +105,7 @@
     ['listCaptionPresets', 'GET', '/v1/caption-presets'],
     ['getCaptions', 'GET', '/v1/projects/{id}/clips/{clipId}/captions'],
     ['saveCaptions', 'PATCH', '/v1/projects/{id}/clips/{clipId}/captions'],
+    ['adjustClip', 'PATCH', '/v1/projects/{id}/clips/{clipId}'],
     ['getSocialCopy', 'GET', '/v1/renders/{id}/social-copy'],
     ['generateSocialCopy', 'POST', '/v1/renders/{id}/social-copy'],
     ['regenerateSocialCopy', 'POST', '/v1/renders/{id}/social-copy/regenerate'],
@@ -116,6 +117,54 @@
     ['reschedulePublishBatch', 'PATCH', '/v1/publish-batches/{id}'],
     ['cancelPublishBatch', 'POST', '/v1/publish-batches/{id}/cancel'],
     ['getPublishingHistory', 'GET', '/v1/renders/{id}/publishing-history'],
+    ['getAutopost', 'GET', '/v1/autopost'],
+    ['getFactory', 'GET', '/v1/factory'],
+    ['addWatchFolder', 'POST', '/v1/factory/folders'],
+    ['removeWatchFolder', 'DELETE', '/v1/factory/folders/{id}'],
+    ['scanWatchFolders', 'POST', '/v1/factory/scan'],
+    ['listMoments', 'GET', '/v1/factory/projects/{id}/moments'],
+    ['approveMoment', 'POST', '/v1/factory/moments/{id}/approve'],
+    ['listVariantQA', 'GET', '/v1/factory/variants/{id}/qa'],
+    ['getReviewQueue', 'GET', '/v1/factory/review'],
+    ['decideMoment', 'POST', '/v1/factory/review/{momentId}'],
+    ['editVariant', 'POST', '/v1/factory/variants/{id}/edit'],
+    ['listPostingAccounts', 'GET', '/v1/factory/accounts'],
+    ['savePostingLimits', 'PUT', '/v1/factory/accounts/limits'],
+    ['planSchedule', 'POST', '/v1/factory/schedule/plan'],
+    ['getSchedule', 'GET', '/v1/factory/schedule'],
+    ['getManualBundle', 'GET', '/v1/factory/slots/{id}/bundle'],
+    ['logSlotLive', 'POST', '/v1/factory/slots/{id}/live'],
+    ['cancelSlot', 'POST', '/v1/factory/slots/{id}/cancel'],
+    ['updateSubmission', 'PATCH', '/v1/factory/submissions/{id}'],
+    ['setCampaignBudget', 'PUT', '/v1/factory/campaigns/{id}/budget'],
+    ['getDigest', 'GET', '/v1/factory/digest'],
+    ['startTimer', 'POST', '/v1/factory/timer/start'],
+    ['stopTimer', 'POST', '/v1/factory/timer/stop'],
+    ['enterViews', 'POST', '/v1/factory/submissions/{id}/views'],
+    ['getReport', 'GET', '/v1/factory/report'],
+    ['saveFactoryPreferences', 'PUT', '/v1/factory/preferences'],
+    ['getFactoryOps', 'GET', '/v1/factory/ops'],
+    ['saveFactoryCaps', 'PUT', '/v1/factory/ops/caps'],
+    ['resumeRenders', 'POST', '/v1/factory/ops/resume-renders'],
+    ['listCampaigns', 'GET', '/v1/campaigns'],
+    ['createCampaign', 'POST', '/v1/campaigns'],
+    ['extractCampaignBrief', 'POST', '/v1/campaign-briefs'],
+    ['getCampaign', 'GET', '/v1/campaigns/{id}'],
+    ['updateCampaign', 'PUT', '/v1/campaigns/{id}'],
+    ['deleteCampaign', 'DELETE', '/v1/campaigns/{id}'],
+    ['addCampaignSource', 'POST', '/v1/campaigns/{id}/sources'],
+    ['removeCampaignSource', 'DELETE', '/v1/campaigns/{id}/sources/{projectId}'],
+    ['checkCampaignClip', 'POST', '/v1/campaigns/{id}/check'],
+    ['addCampaignAccount', 'POST', '/v1/campaigns/{id}/accounts'],
+    ['removeCampaignAccount', 'DELETE', '/v1/campaigns/{id}/accounts/{accountId}'],
+    ['exportCampaignClip', 'POST', '/v1/campaigns/{id}/manual-export'],
+    ['listCampaignPosts', 'GET', '/v1/campaigns/{id}/posts'],
+    ['recordCampaignPost', 'POST', '/v1/campaigns/{id}/posts'],
+    ['labelSocialAccount', 'PATCH', '/v1/social-accounts/{platform}/{accountId}'],
+    ['saveAutopostSettings', 'PUT', '/v1/autopost/settings'],
+    ['queueAutopost', 'POST', '/v1/autopost/items'],
+    ['removeAutopostItem', 'DELETE', '/v1/autopost/items/{id}'],
+    ['retryAutopostItem', 'POST', '/v1/autopost/items/{id}/retry'],
 
     ['listStoryGenres', 'GET', '/v1/story-genres'],
     ['listStoryVoices', 'GET', '/v1/story-voices'],
@@ -131,6 +180,19 @@
     ['renderStory', 'POST', '/v1/stories/{id}/render'],
     ['listStoryRenders', 'GET', '/v1/stories/{id}/renders'],
     ['getStoryImageLinks', 'POST', '/v1/stories/{id}/images/links'],
+    ['listStoryPresets', 'GET', '/v1/story-presets'],
+    ['updateStorySettings', 'PATCH', '/v1/stories/{id}/settings'],
+    ['updateStoryScene', 'PATCH', '/v1/stories/{id}/scenes/{sceneId}'],
+    ['deleteStoryScene', 'DELETE', '/v1/stories/{id}/scenes/{sceneId}'],
+    ['duplicateStoryScene', 'POST', '/v1/stories/{id}/scenes/{sceneId}/duplicate'],
+    ['reorderStoryScenes', 'PUT', '/v1/stories/{id}/scene-order'],
+    ['undoStoryScene', 'POST', '/v1/stories/{id}/scenes/{sceneId}/undo'],
+    ['regenerateStoryScene', 'POST', '/v1/stories/{id}/scenes/{sceneId}/regenerate'],
+    ['previewStoryScene', 'POST', '/v1/stories/{id}/scenes/{sceneId}/preview'],
+    ['previewStory', 'POST', '/v1/stories/{id}/preview'],
+    ['sampleStoryVoice', 'POST', '/v1/stories/{id}/voice-sample'],
+    ['listStoryImages', 'GET', '/v1/stories/{id}/images'],
+    ['uploadStoryImage', 'POST', '/v1/stories/{id}/images'],
 
     ['listSocialAccounts', 'GET', '/v1/social-accounts'],
     ['connectSocialAccount', 'GET', '/v1/social-accounts/{id}/connect'],
@@ -144,7 +206,6 @@
     ['createUpload', 'POST', '/v1/uploads'],
     ['uploadMedia', 'POST', '/v1/uploads/{id}/media'],
     ['completeUpload', 'POST', '/v1/uploads/{id}/complete'],
-    ['createYoutubeProject', 'POST', '/v1/projects/youtube'],
     ['listProjects', 'GET', '/v1/projects'],
     ['getProject', 'GET', '/v1/projects/{id}'],
     ['getProjectPlayback', 'POST', '/v1/projects/{id}/playback'],
@@ -162,6 +223,8 @@
     ['getUsage', 'GET', '/v1/usage'],
   ];
   const API_METHODS = ENDPOINTS.map((e) => e[0]);
+  // Operations whose body is a file sent as raw bytes rather than JSON.
+  const RAW_UPLOADS = new Set(['uploadMedia', 'uploadStoryImage']);
 
   /* ---------- pure helpers (shared, tested) ---------- */
 
@@ -339,13 +402,14 @@
     const send = async (verb, url, body, name, opts) => {
       const h = { Accept: 'application/json', ...headers };
       const sendBody = body !== undefined && verb !== 'GET';
-      if (name === 'uploadMedia') h['Content-Type'] = body.type || 'application/octet-stream';
+      const raw = RAW_UPLOADS.has(name);
+      if (raw) h['Content-Type'] = body.type || 'application/octet-stream';
       else if (sendBody) h['Content-Type'] = 'application/json';
       if (opts.idempotencyKey) h['Idempotency-Key'] = opts.idempotencyKey;
       if (verb !== 'GET' && csrfToken) h['X-CSRF-Token'] = csrfToken;
       let res;
       try {
-        const requestBody = !sendBody ? undefined : name === 'uploadMedia' ? body : JSON.stringify(body);
+        const requestBody = !sendBody ? undefined : raw ? body : JSON.stringify(body);
         res = await doFetch(url, { method: verb, headers: h, credentials: 'include', body: requestBody });
       } catch (e) {
         throw new ApiError('NETWORK_ERROR', null, 0);
@@ -374,9 +438,11 @@
     const api = {};
     for (const [name, verb, path] of ENDPOINTS) {
       api[name] = async (...args) => {
-        const url = origin + path.replace(/\{\w+\}/g, () => encodeURIComponent(args.shift()));
+        let url = origin + path.replace(/\{\w+\}/g, () => encodeURIComponent(args.shift()));
         const body = args[0];
         const opts = args[1] || {};
+        // Query parameters (e.g. a revision on DELETE, an image's licence on upload).
+        if (opts.query) url += '?' + new URLSearchParams(Object.entries(opts.query).filter(([, v]) => v != null && v !== '')).toString();
         if (name === 'signIn' || name === 'signOut') endSession();
         const requestGeneration = sessionGeneration;
         let { res, data } = await send(verb, url, body, name, opts);
@@ -489,7 +555,7 @@
     const now = opts.now || (() => Date.now());
     const rand = opts.random || Math.random;
     const timing = () => ({ latency: 0, transcribing: 4000, analyzing: 3000, ...(typeof opts.timing === 'function' ? opts.timing() : opts.timing || {}) });
-    const features = () => ({ youtubeImport: false, ...(typeof opts.features === 'function' ? opts.features() : opts.features || {}) });
+    const features = () => ({ ...(typeof opts.features === 'function' ? opts.features() : opts.features || {}) });
     const failQueue = [];
     const shouldFail = (stage) => {
       const i = failQueue.indexOf(stage);
@@ -785,21 +851,6 @@
         p.sourceReady = true;
         return projectView(p);
       }),
-      createYoutubeProject: (body) => op(() => {
-        const u = requireUser();
-        if (!features().youtubeImport) throw new ApiError('IMPORT_UNAVAILABLE', null, 503);
-        let url;
-        try { url = new URL(String(body && body.url)); } catch (e) { throw new ApiError('UNSUPPORTED_URL', null, 422); }
-        let vid = null;
-        if (url.protocol === 'https:' && ['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname) && url.pathname === '/watch') vid = url.searchParams.get('v');
-        if (url.protocol === 'https:' && url.hostname === 'youtu.be') vid = url.pathname.slice(1);
-        if (!vid || !/^[\w-]{6,15}$/.test(vid)) throw new ApiError('UNSUPPORTED_URL', null, 422);
-        if (!(body && body.rightsConfirmed)) throw new ApiError('RIGHTS_NOT_CONFIRMED', null, 422);
-        assertQuota(u, SAMPLE.durationSec);
-        const p = newProject(u, { name: 'YouTube · ' + vid, durationSec: SAMPLE.durationSec, width: 1920, height: 1080, fps: 30, extra: { sourceType: 'youtube_url', sourceUrl: 'https://www.youtube.com/watch?v=' + vid, sourceReady: true } });
-        return projectView(p);
-      }),
-
       listProjects: () => op(() => {
         const u = requireUser();
         return Object.values(db.projects).filter((p) => p.userId === u.id && p.status !== 'deleted').sort((a, b) => b.createdAt - a.createdAt).map(projectView);
@@ -918,7 +969,8 @@
 
       getUsage: () => op(() => {
         const u = requireUser();
-        return { ...usageView(u), entries: db.ledger.filter((e) => e.userId === u.id && e.createdAt >= monthStart()) };
+        // The mock runs no paid AI, so its AI allowance is always untouched.
+        return { ...usageView(u), entries: db.ledger.filter((e) => e.userId === u.id && e.createdAt >= monthStart()), ai: { usedActions: 0, limitActions: 100, remainingActions: 100, inputTokens: 0, outputTokens: 0 } };
       }),
     };
 
@@ -928,9 +980,30 @@
     // Captions are derived by the backend from real word timings; the mock only lists styles.
     api.listCaptionPresets = () => op(() => { requireUser(); return clone(CAPTION_PRESETS); });
     api.getCaptions = api.saveCaptions = () => op(() => { requireUser(); throw new ApiError('CAPTIONS_UNAVAILABLE', null, 503); });
+    // Clip timing mirrors the backend's limits (3-180 s, inside the source); no captions here.
+    api.adjustClip = (id, clipId, body) => op(() => {
+      const p = ownProject(requireUser(), id);
+      const clip = db.clips[clipId];
+      if (!clip || clip.runId !== p.currentRunId) throw new ApiError('NOT_FOUND', 'Choose a clip from the current suggestions.', 404);
+      const aiStart = clip.aiStart ?? clip.start, aiEnd = clip.aiEnd ?? clip.end;
+      let start = body.reset ? aiStart : body.start, end = body.reset ? aiEnd : body.end;
+      if (start == null || end == null) throw new ApiError('INVALID_INPUT', 'Send both a start and an end time.', 422);
+      start = Math.round(Math.max(0, start) * 100) / 100; end = Math.round(Math.min(end, p.durationSec || end) * 100) / 100;
+      if (end - start < 3) throw new ApiError('INVALID_INPUT', 'A clip must be at least 3 seconds long.', 422);
+      if (end - start > 180) throw new ApiError('INVALID_INPUT', 'A clip can be at most 180 seconds long.', 422);
+      Object.assign(clip, { start, end, duration: Math.round((end - start) * 100) / 100 });
+      if (start === aiStart && end === aiEnd) { delete clip.aiStart; delete clip.aiEnd; } else Object.assign(clip, { aiStart, aiEnd });
+      const { key, ...view } = clip;
+      return { clip: clone(view), captions: null };
+    });
 
-    for (const method of ['getSocialCopy','generateSocialCopy','regenerateSocialCopy','saveSocialCopy','getTikTokCreatorInfo','publishRender','getPublishBatch','retryPublishJob','reschedulePublishBatch','cancelPublishBatch','getPublishingHistory']) api[method] = () => op(() => { requireUser(); throw new ApiError('SOCIAL_UNAVAILABLE', 'Social publishing needs a configured backend.', 503); });
+    for (const method of ['getSocialCopy','generateSocialCopy','regenerateSocialCopy','saveSocialCopy','getTikTokCreatorInfo','publishRender','getPublishBatch','retryPublishJob','reschedulePublishBatch','cancelPublishBatch','getPublishingHistory','getAutopost','saveAutopostSettings','queueAutopost','removeAutopostItem','retryAutopostItem','labelSocialAccount']) api[method] = () => op(() => { requireUser(); throw new ApiError('SOCIAL_UNAVAILABLE', 'Social publishing needs a configured backend.', 503); });
 
+    // Clipper Mode needs the real backend; the mock lists no campaigns.
+    for (const method of API_METHODS.filter(m => /Campaign/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('CAMPAIGNS_UNAVAILABLE', 'Campaigns need the real backend.', 503); });
+    api.listCampaigns = () => op(() => { requireUser(); return []; });
+    // Clip Factory needs the real backend and local transcription.
+    for (const method of ['getFactory', 'addWatchFolder', 'removeWatchFolder', 'scanWatchFolders', 'listMoments', 'approveMoment', 'listVariantQA', 'getReviewQueue', 'decideMoment', 'editVariant', 'listPostingAccounts', 'savePostingLimits', 'planSchedule', 'getSchedule', 'getManualBundle', 'logSlotLive', 'cancelSlot', 'updateSubmission', 'setCampaignBudget', 'getDigest', 'startTimer', 'stopTimer', 'enterViews', 'getReport', 'saveFactoryPreferences', 'getFactoryOps', 'saveFactoryCaps', 'resumeRenders']) api[method] = () => op(() => { requireUser(); throw new ApiError('FACTORY_UNAVAILABLE', 'Clip Factory needs the real backend.', 503); });
     // Story Mode needs the real script writer, voices and FFmpeg: the mock only says so.
     for (const method of API_METHODS.filter(m => /Stor(y|ies)/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('STORY_UNAVAILABLE', null, 503); });
 

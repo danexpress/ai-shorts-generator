@@ -13,6 +13,12 @@
 <script src="./social-ui.js"></script>
 <script src="./components.js"></script>
 <script src="./story-ui.js"></script>
+<script src="./campaign-ui.js"></script>
+<script src="./factory-ui.js"></script>
+<script src="./review-ui.js"></script>
+<script src="./schedule-ui.js"></script>
+<script src="./report-ui.js"></script>
+<script src="./ops-ui.js"></script>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -26,21 +32,38 @@ const GOALS = [
   { id: 'viral', label: 'Viral', desc: 'Immediate hooks, surprise, debate-worthy ideas from the source.' },
 ];
 const STATUS_LABEL = { uploading: 'Uploading', transcribing: 'Transcribing', analyzing: 'Analyzing', ready: 'Ready', failed: 'Failed', canceled: 'Canceled', expired: 'Expired', draft: 'Draft' };
+// Where the preview jumps after a clip edge moves: the new start, or the last 3 s before the new end.
+const seekFor = (t, edge, previous) => ({ at: edge === 'end' ? Math.max(t.start, t.end - 3) : t.start, n: ((previous && previous.n) || 0) + 1 });
+// Clip edges to a tenth of a second: 1:05.3
+const fmtTenth = (sec) => { sec = Math.max(0, Math.round(sec * 10) / 10); const m = Math.floor(sec / 60), r = (sec - m * 60).toFixed(1); return m + ':' + r.padStart(4, '0'); };
 const fmt = (sec) => { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; const p = (n) => String(n).padStart(2, '0'); return h ? h + ':' + p(m) + ':' + p(s) : m + ':' + p(s); };
 const fmtDate = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const rel = (t) => { const h = (t - Date.now()) / 3600e3; return h < 48 ? Math.max(1, Math.round(h)) + 'h' : Math.round(h / 24) + ' days'; };
 const parseAvoid = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 // Social platforms in display order (matches the backend's PLATFORMS).
 const PLATFORMS = ['youtube', 'tiktok', 'x', 'instagram'];
+// Clipper Mode: campaigns, their brief draft and compliance checks.
+const CAMPAIGNS_EMPTY = () => ({ list: [], loaded: false, loading: false, error: null, busy: false, currentId: null, form: null, brief: '', extraction: null, renders: {}, checks: {}, inputs: {}, exports: {}, posts: [] });
+const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', cpm: null, max_payout_per_clip: null, min_views: null, allowed_platforms: [], required_text: [], required_hashtags: [], required_mentions: [], required_links: [], disclosure_text: '', disclosure_placement: 'none', disclosure_seconds: 3, banned_styles: '', min_seconds: null, max_seconds: null, pre_approval: false, repost_limit: 1, status: 'draft', notes: '', brief: null });
+// Clip Factory: watched folders, sources, mined moments and variants.
+// Review queue: one card per moment; decided cards stay in the list so K can go back.
+const OPS_EMPTY = () => ({ data: null, loading: false, busy: false, error: null, aiCap: '', gpuCap: '' });
+const REPORT_EMPTY = () => ({ data: null, days: 7, loading: false, busy: false, error: null, timerCampaign: '', views: {}, threshold: '' });
+const SCHEDULE_EMPTY = () => ({ data: null, accounts: [], digest: null, loading: false, busy: false, error: null, limits: {}, limitsDirty: false, horizonDays: 3, planResult: null, bundle: null, liveUrls: {}, budgets: {} });
+const REVIEW_EMPTY = () => ({ campaignId: '', items: [], index: 0, loading: false, loaded: false, error: null, busy: false, mode: null, variantIndex: 0, muted: true, shownAt: 0, remaining: 0, reasons: {}, presets: [], stats: null, edit: { hookText: '', captionPreset: '' } });
+const FACTORY_EMPTY = () => ({ data: null, loading: false, error: null, busy: false, campaignId: '', projectId: null, moments: [], folder: { kind: 'local', path: '', prefix: '', endpointUrl: '', campaignId: '' } });
+// Auto-posting queue: the empty state, also used on sign-out.
+const AUTOPOST_EMPTY = () => ({ loading: false, error: null, busy: false, data: null, form: null, selected: {}, approved: false, creator: null });
 const idem = () => 'idem_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
 // Story Mode: editor state lives here; story-ui.js only renders it.
+// Jobs that lock editing; "previewing" (queued scene previews) never does.
 const STORY_JOBS = ['voicing', 'rendering'];
 const storyInitial = () => ({
-  genres: [], lengths: [], providers: [], defaultProvider: null, assets: null, optionsError: null,
+  genres: [], lengths: [], presets: null, assets: null, optionsError: null,
   form: { mode: 'topic', topic: '', story: '', genre: 'mystery', seconds: 45, tone: '' }, creating: false, createError: null,
   list: [], listLoading: false, listError: null,
-  currentId: null, current: null, draft: null, dirty: false, busy: null, scriptError: null, loadError: null,
-  voiceChoice: { provider: null, voice: null, speed: 1 }, renderChoice: null, audioUrl: null, audioFor: null, renders: [], imageLinks: [],
+  currentId: null, current: null, pending: {}, saving: false, saveError: null, busy: null, actionError: null, loadError: null,
+  selectedId: null, renders: [], library: null, libraryOpen: false, upload: null, sampleClip: null,
 });
 // "Script 4.2 s · $0.0300 · Voice 11.4 s · 581 chars · Render 3.9 s · Total $0.0300"
 const costLine = (u) => {
@@ -64,12 +87,14 @@ class Component extends DCLogic {
     previewUrls: {}, pendingPreviewUrl: null, pendingFile: null,
     transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
     renderedClips: [], renderingId: null, resolution: 1080, result: null, renderError: null,
-    captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} }, captionPresets: [], burnCaptions: true, framing: 'crop', captionFiles: {},
+    captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} }, timing: { clipId: null, draft: null, saving: false, error: null, confirm: false, seek: null }, captionPresets: [], burnCaptions: true, framing: 'crop', captionFiles: {},
     publishing: {loading:false, busy:false, error:null, copy:{}, selected:{}, settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}}, history:[], batch:null, creator:null, creatorError:null},
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
+    autopost: AUTOPOST_EMPTY(),
+    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(), ops: OPS_EMPTY(),
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
-    transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [],
-    np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', url: '', rights: false, busy: false },
+    transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [], usageAi: null,
+    np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
     regen: { goal: 'educational', instruction: '', avoid: '' },
     tests: { open: false, running: false, results: [] }, toast: null,
     story: storyInitial(),
@@ -98,7 +123,7 @@ class Component extends DCLogic {
     };
     return boot();
   }
-  componentWillUnmount() { window.removeEventListener?.('message', this.socialListener); clearInterval(this.socialPopupTimer); clearTimeout(this.publishTimer); this.disposed = true; this.sessionRequest = (this.sessionRequest || 0) + 1; clearTimeout(this.bootTimer); this.stopPolling(); this.stopStoryPolling(); clearTimeout(this.toastTimer); this.releasePreviewUrls(); }
+  componentWillUnmount() { clearTimeout(this.autopostTimer); window.removeEventListener?.('message', this.socialListener); clearInterval(this.socialPopupTimer); clearTimeout(this.publishTimer); this.disposed = true; this.sessionRequest = (this.sessionRequest || 0) + 1; clearTimeout(this.bootTimer); this.stopPolling(); this.stopStoryPolling(); clearTimeout(this.toastTimer); this.releasePreviewUrls(); }
 
   // Google sign-in returns to the app with ?auth_error=<code> on failure; never tokens.
   takeAuthError() {
@@ -174,19 +199,22 @@ class Component extends DCLogic {
   resetSession(message = null) {
     this.sessionRequest = (this.sessionRequest || 0) + 1;
     this.publishKey = null;
-    clearTimeout(this.publishTimer); clearInterval(this.socialPopupTimer); this.publishVersion = (this.publishVersion || 0) + 1;
+    clearTimeout(this.publishTimer); clearTimeout(this.autopostTimer); clearInterval(this.socialPopupTimer); this.publishVersion = (this.publishVersion || 0) + 1;
     this.probeVersion = (this.probeVersion || 0) + 1;
     this.stopPolling(); this.stopStoryPolling(); this.storyOptionsLoaded = false;
     this.releasePreviewUrls();
     this.setState({ route: 'login', bootError: null, me: null, loginPassword: '', loginError: message,
       publishing: {loading:false,busy:false,error:null,copy:{},selected:{},settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}},history:[],batch:null,creator:null,creatorError:null},
       social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
+      autopost: AUTOPOST_EMPTY(),
+      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(), ops: OPS_EMPTY(),
       projects: [], projectId: null, project: null, status: null, uploading: false, uploadPct: 0,
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
-      renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], captionFiles: {},
+      renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], usageAi: null, captionFiles: {},
       captions: { clipId: null, track: null, draft: null, loading: false, error: null, saving: false, dirty: false, confirmReset: false, texts: {} },
+      timing: { clipId: null, draft: null, saving: false, error: null, confirm: false, seek: null },
       dashboardError: null, clipsError: null, transcriptError: null, usageError: null,
-      np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', url: '', rights: false, busy: false },
+      np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
       regen: { goal: 'educational', instruction: '', avoid: '' }, toast: null, story: storyInitial(),
       accountDeletion: { confirm: '', busy: false, error: null } });
   }
@@ -241,12 +269,19 @@ class Component extends DCLogic {
     finally { this.setState({ dashboardLoading: false }); }
   }
   go(route) {
-    this.stopPolling(); clearTimeout(this.publishTimer); this.stopStoryPolling();
+    this.stopPolling(); clearTimeout(this.publishTimer); clearTimeout(this.autopostTimer); this.stopStoryPolling();
     this.setState({ route, previewId: null });
     if (route === 'stories') this.loadStories();
     if (route === 'dashboard' || route === 'projects') this.loadDashboard();
     if (route === 'usage') this.loadUsage();
     if (route === 'socialAccounts') this.loadSocialAccounts();
+    if (route === 'autopost') this.loadAutopost();
+    if (route === 'campaigns') this.loadCampaigns();
+    if (route === 'factory') { this.loadFactory(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
+    if (route === 'review') { this.loadReview(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
+    if (route === 'schedule') { this.loadSchedule(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
+    if (route === 'ops') this.loadOps();
+    if (route === 'report') { this.loadReport(); if (!this.state.campaigns.loaded) this.loadCampaigns(); }
   }
   async loadSocialAccounts() {
     const epoch = this.sessionRequest;
@@ -268,12 +303,21 @@ class Component extends DCLogic {
       this.socialPopupTimer = setInterval(() => { if (popup.closed) { clearInterval(this.socialPopupTimer); this.socialPopup = null; this.setState(s => ({social: {...s.social, busy: false}})); this.loadSocialAccounts(); } }, 1000);
     } catch(e) { popup.close(); this.socialPopup = null; if (!this.handleAuth(e)) this.setState(s => ({social: {...s.social, busy: false, error: e.message}})); }
   }
-  async disconnectSocial(platform) {
+  async disconnectSocial(platform, accountId = null) {
     if (this.state.social.busy) return;
     this.setState(s => ({social: {...s.social, busy: true, error: null}}));
-    try { await this.api.disconnectSocialAccount(platform); await this.loadSocialAccounts(); }
+    try { await this.api.disconnectSocialAccount(platform, undefined, accountId ? { query: { accountId } } : {}); await this.loadSocialAccounts(); }
     catch(e) { if (!this.handleAuth(e)) this.setState(s => ({social: {...s.social, error: e.message}})); }
     finally { this.setState(s => ({social: {...s.social, busy: false}})); }
+  }
+  async labelSocial(platform, accountId, label) {
+    try { const saved = await this.api.labelSocialAccount(platform, accountId, { label: label.trim() || null }); this.setState(s => ({ social: { ...s.social, accounts: s.social.accounts.map(a => a.id === saved.id ? saved : a) } })); }
+    catch (e) { if (!this.handleAuth(e)) this.setState(s => ({ social: { ...s.social, error: e.message } })); }
+  }
+  // Which connected account posts for each platform (several accounts may be connected).
+  publishAccount(platform) {
+    const accounts = this.state.social.accounts.filter(a => a.platform === platform);
+    return accounts.find(a => a.id === this.state.publishing.accountChoice?.[platform]) || accounts[0];
   }
   renderId(result = this.state.result) {
     return result?.id || /\/rendered\/(rnd_[a-f0-9]+)/.exec(result?.url || '')?.[1];
@@ -317,6 +361,9 @@ class Component extends DCLogic {
   editPublishSetting(platform, field, value) {
     this.setState(s => ({publishing:{...s.publishing,settings:{...s.publishing.settings,[platform]:{...s.publishing.settings[platform],[field]:value}}}})); this.publishKey=null;
   }
+  selectPublishAccount(platform, accountId) {
+    this.setState(s=>({publishing:{...s.publishing,accountChoice:{...(s.publishing.accountChoice||{}),[platform]:accountId}}})); this.publishKey=null;
+  }
   selectPublishPlatform(platform, value) {
     this.setState(s=>({publishing:{...s.publishing,selected:{...s.publishing.selected,[platform]:value}}})); this.publishKey=null;
   }
@@ -343,7 +390,7 @@ class Component extends DCLogic {
     const state=this.state.publishing;
     if(state.busy || state.loading) return;
     const id=this.renderId(), version=this.publishVersion;
-    const targets=Object.keys(state.selected).filter(p=>state.selected[p]&&!state.history.some(b=>b.jobs.some(j=>j.platform===p))).map(platform=>({platform,social_account_id:this.state.social.accounts.find(a=>a.platform===platform)?.id,[platform]:{...state.copy[platform],...(state.settings[platform]||{})}}));
+    const targets=Object.keys(state.selected).filter(p=>state.selected[p]&&!state.history.some(b=>b.jobs.some(j=>j.platform===p))).map(platform=>({platform,social_account_id:this.publishAccount(platform)?.id,[platform]:{...state.copy[platform],...(state.settings[platform]||{})}}));
     if(!targets.length) return;
     const when=state.when||{mode:'now'};
     let scheduled_at=null;
@@ -406,9 +453,432 @@ class Component extends DCLogic {
     catch(e) { if(version===this.publishVersion&&!this.handleAuth(e)) this.setState(s=>({publishing:{...s.publishing,error:e.message}})); }
     finally { if(version===this.publishVersion) this.setState(s=>({publishing:{...s.publishing,busy:false}})); }
   }
+  // ---------- Ops: stages, spend vs caps, earnings, heartbeat, alerts ----------
+  opsState(patch) { this.setState(s => ({ ops: { ...s.ops, ...(typeof patch === 'function' ? patch(s.ops) : patch) } })); }
+  opsLoaded(data) {
+    this.opsState({ data, loading: false, aiCap: String(data.budget.ai.cap_usd), gpuCap: String(data.budget.gpu.cap_usd) });
+  }
+  async loadOps() {
+    const epoch = this.sessionRequest;
+    this.opsState({ loading: true, error: null });
+    try {
+      const data = await this.api.getFactoryOps();
+      if (epoch === this.sessionRequest && !this.disposed) this.opsLoaded(data);
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.opsState({ loading: false, error: e.message }); }
+  }
+  async opsCall(call) {
+    if (this.state.ops.busy) return;
+    const epoch = this.sessionRequest;
+    this.opsState({ busy: true, error: null });
+    try { const data = await call(); if (epoch === this.sessionRequest && !this.disposed) this.opsLoaded(data); }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.opsState({ error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.opsState({ busy: false }); }
+  }
+  saveCaps() {
+    const { aiCap, gpuCap } = this.state.ops;
+    const num = v => (v === '' ? null : Number(v));
+    return this.opsCall(() => this.api.saveFactoryCaps({ dailyAiUsd: num(aiCap), dailyGpuUsd: num(gpuCap) }));
+  }
+  resumeRenders() { return this.opsCall(() => this.api.resumeRenders()); }
+
+  // ---------- Report: earnings per hour, what gets views, timer, views entry ----------
+  reportState(patch) { this.setState(s => ({ report: { ...s.report, ...(typeof patch === 'function' ? patch(s.report) : patch) } })); }
+  async reportCall(call) {
+    if (this.state.report.busy) return;
+    const epoch = this.sessionRequest;
+    this.reportState({ busy: true, error: null });
+    try { const result = await call(); if (epoch === this.sessionRequest && !this.disposed) return result; }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.reportState({ error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.reportState({ busy: false }); }
+  }
+  async loadReport() {
+    const epoch = this.sessionRequest;
+    this.reportState({ loading: true, error: null });
+    try {
+      const data = await this.api.getReport(undefined, { query: { days: this.state.report.days } });
+      if (epoch === this.sessionRequest && !this.disposed) this.reportState(x => ({ data, loading: false, threshold: x.threshold === '' && data.min_earnings_per_hour != null ? String(data.min_earnings_per_hour) : x.threshold }));
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.reportState({ loading: false, error: e.message }); }
+  }
+  async startTimer() {
+    const campaignId = this.state.report.timerCampaign;
+    if (!campaignId) return;
+    const result = await this.reportCall(() => this.api.startTimer({ campaignId }));
+    if (result) this.reportState(x => ({ data: x.data ? { ...x.data, timer: result.timer } : x.data }));
+  }
+  async stopTimer() {
+    const result = await this.reportCall(() => this.api.stopTimer());
+    if (result) await this.loadReport();
+  }
+  async saveViews(submissionId) {
+    const views = Number(this.state.report.views[submissionId]);
+    if (!Number.isFinite(views) || views < 0) return;
+    const result = await this.reportCall(() => this.api.enterViews(submissionId, { views: Math.round(views) }));
+    if (result) { this.reportState(x => ({ views: { ...x.views, [submissionId]: '' } })); await this.loadReport(); }
+  }
+  async saveThreshold() {
+    const raw = this.state.report.threshold;
+    const data = await this.reportCall(() => this.api.saveFactoryPreferences({ minEarningsPerHour: raw === '' ? null : Number(raw) }));
+    if (data) this.reportState({ data });
+  }
+
+  // ---------- Schedule: limits, planning, manual bundles, submissions, budgets ----------
+  scheduleState(patch) { this.setState(s => ({ schedule: { ...s.schedule, ...(typeof patch === 'function' ? patch(s.schedule) : patch) } })); }
+  async scheduleCall(call, after) {
+    if (this.state.schedule.busy) return;
+    const epoch = this.sessionRequest;
+    this.scheduleState({ busy: true, error: null });
+    try { const result = await call(); if (epoch === this.sessionRequest && !this.disposed && after) await after(result); return result; }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.scheduleState({ error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.scheduleState({ busy: false }); }
+  }
+  async loadSchedule() {
+    const epoch = this.sessionRequest;
+    this.scheduleState({ loading: true, error: null });
+    try {
+      const [data, accounts, digest] = await Promise.all([this.api.getSchedule(), this.api.listPostingAccounts(), this.api.getDigest()]);
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      let zone = 'UTC';
+      try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (_) {}
+      // Unsaved accounts start from the suggested limits; nothing is scheduled until saved.
+      const limits = Object.fromEntries(accounts.map(a => [a.account_key, { ...(a.limits ? { dailyCap: a.limits.daily_cap, minSpacingMinutes: a.limits.min_spacing_minutes, windowStart: a.limits.window_start, windowEnd: a.limits.window_end, timezone: a.limits.timezone } : { dailyCap: a.suggested.daily_cap, minSpacingMinutes: a.suggested.min_spacing_minutes, windowStart: a.suggested.window_start, windowEnd: a.suggested.window_end, timezone: zone }) }]));
+      this.scheduleState(x => ({ data, accounts, digest, loading: false, limits: { ...limits, ...x.limitsDirty ? x.limits : {} } }));
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.scheduleState({ loading: false, error: e.message }); }
+  }
+  saveLimits(account) {
+    const form = this.state.schedule.limits[account.account_key];
+    const body = { platform: account.platform, ...(account.social_account_id ? { socialAccountId: account.social_account_id } : { handle: account.handle }), dailyCap: Number(form.dailyCap), minSpacingMinutes: Number(form.minSpacingMinutes), windowStart: form.windowStart, windowEnd: form.windowEnd, timezone: form.timezone };
+    return this.scheduleCall(() => this.api.savePostingLimits(body), accounts => { this.scheduleState({ accounts }); this.notify('Limits saved.'); });
+  }
+  planSchedule() {
+    return this.scheduleCall(() => this.api.planSchedule({ horizonDays: Number(this.state.schedule.horizonDays) || 3 }), async result => { this.scheduleState({ planResult: result }); await this.loadSchedule(); });
+  }
+  openBundle(slotId) {
+    return this.scheduleCall(() => this.api.getManualBundle(slotId), bundle => this.scheduleState({ bundle: { ...bundle, downloadUrl: this.mediaUrl(bundle.downloadUrl) } }));
+  }
+  logLive(slotId) {
+    const liveUrl = (this.state.schedule.liveUrls[slotId] || '').trim();
+    if (!liveUrl) return;
+    return this.scheduleCall(() => this.api.logSlotLive(slotId, { liveUrl }), async () => { this.scheduleState(x => ({ bundle: null, liveUrls: { ...x.liveUrls, [slotId]: '' } })); this.notify('Logged. It is ready to submit.'); await this.loadSchedule(); });
+  }
+  cancelSlot(slotId) { return this.scheduleCall(() => this.api.cancelSlot(slotId), () => this.loadSchedule()); }
+  markSubmission(id, status, extra = {}) { return this.scheduleCall(() => this.api.updateSubmission(id, { status, ...extra }), () => this.loadSchedule()); }
+  saveBudget(campaignId) {
+    const form = this.state.schedule.budgets[campaignId] || {};
+    const number = v => (v === '' || v == null ? null : Number(v));
+    return this.scheduleCall(() => this.api.setCampaignBudget(campaignId, { remainingUsd: number(form.remaining), alertBelowUsd: number(form.alertBelow) }), () => this.loadSchedule());
+  }
+
+  // ---------- Review queue (J/K next/prev, A approve, R reject, E edit, V variant, M mute) ----------
+  reviewState(patch) { this.setState(s => ({ review: { ...s.review, ...(typeof patch === 'function' ? patch(s.review) : patch) } })); }
+  reviewNow() { return Date.now(); }
+  async loadReview(append = false) {
+    const epoch = this.sessionRequest;
+    const r = this.state.review;
+    if (!append) this.reviewState({ loading: true, error: null });
+    try {
+      const queue = await this.api.getReviewQueue(undefined, { query: { campaignId: r.campaignId || null } });
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      this.reviewState(x => {
+        const known = new Set(x.items.map(i => i.moment_id));
+        const fresh = queue.items.filter(i => !known.has(i.moment_id));
+        const items = append ? [...x.items, ...fresh] : queue.items;
+        return { items, index: append ? x.index : 0, variantIndex: 0, loading: false, loaded: true, remaining: queue.remaining, reasons: queue.reasons, presets: queue.presets, stats: queue.stats, shownAt: append ? x.shownAt : this.reviewNow(), mode: append ? x.mode : null };
+      });
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.reviewState({ loading: false, error: e.message }); }
+  }
+  reviewItem() { const r = this.state.review; return r.items[r.index] || null; }
+  reviewVariant() { const item = this.reviewItem(); return item ? item.variants[this.state.review.variantIndex % item.variants.length] : null; }
+  reviewMove(step) {
+    const r = this.state.review;
+    const index = Math.max(0, Math.min(r.items.length, r.index + step));
+    const item = r.items[index];
+    const chosen = item && item.chosen_variant_id ? item.variants.findIndex(v => v.id === item.chosen_variant_id) : -1;
+    this.reviewState({ index, variantIndex: Math.max(0, chosen), mode: null, shownAt: this.reviewNow() });
+    // Keep a few cards ahead loaded, so reviewing never waits on the network.
+    if (step > 0 && r.items.length - index <= 3 && r.remaining > r.items.filter(i => !i.decided).length) this.loadReview(true);
+  }
+  async reviewDecide(body, decided) {
+    const item = this.reviewItem();
+    if (!item || this.state.review.busy) return;
+    const ms = Math.max(0, this.reviewNow() - this.state.review.shownAt);
+    this.reviewState({ busy: true, error: null });
+    try {
+      const result = await this.api.decideMoment(item.moment_id, { ...body, msOnClip: ms });
+      this.reviewState(x => ({ busy: false, stats: result.stats, remaining: Math.max(0, x.remaining - (item.decided ? 0 : 1)),
+        items: x.items.map(i => i.moment_id === item.moment_id ? { ...i, decided, chosen_variant_id: body.variantId || null } : i) }));
+      this.reviewMove(1);
+    } catch (e) { if (!this.handleAuth(e)) this.reviewState({ busy: false, error: e.message }); }
+  }
+  reviewApprove() { const variant = this.reviewVariant(); if (variant) return this.reviewDecide({ decision: 'approve', variantId: variant.id }, 'approved'); }
+  reviewReject(reason) { return this.reviewDecide({ decision: 'reject', reason }, 'rejected'); }
+  reviewStartEdit() {
+    const variant = this.reviewVariant();
+    if (variant) this.reviewState({ mode: 'edit', edit: { hookText: variant.hook_text, captionPreset: variant.caption_preset } });
+  }
+  async reviewSaveEdit() {
+    const variant = this.reviewVariant(), item = this.reviewItem(), edit = this.state.review.edit;
+    if (!variant || this.state.review.busy) return;
+    const body = {};
+    if (edit.hookText.trim() && edit.hookText.trim() !== variant.hook_text) body.hookText = edit.hookText.trim();
+    if (edit.captionPreset && edit.captionPreset !== variant.caption_preset) body.captionPreset = edit.captionPreset;
+    if (!Object.keys(body).length) return this.reviewState({ mode: null });
+    this.reviewState({ busy: true, error: null });
+    try {
+      await this.api.editVariant(variant.id, { ...body, msOnClip: Math.max(0, this.reviewNow() - this.state.review.shownAt) });
+      this.reviewState(x => ({ busy: false, items: x.items.map(i => i.moment_id === item.moment_id ? { ...i, decided: 'edited' } : i) }));
+      this.notify('Re-rendering with your edit; it comes back to the queue after QA.');
+      this.reviewMove(1);
+    } catch (e) { if (!this.handleAuth(e)) this.reviewState({ busy: false, error: e.message }); }
+  }
+  // Keyboard map; returns true when the key was used (the screen then prevents the default).
+  reviewKey(key) {
+    const r = this.state.review;
+    if (!r.loaded || r.mode === 'edit') { if (key === 'Escape' && r.mode) { this.reviewState({ mode: null }); return true; } return false; }
+    if (r.mode === 'reject') {
+      const codes = Object.keys(r.reasons);
+      const n = Number(key);
+      if (n >= 1 && n <= codes.length) { this.reviewReject(codes[n - 1]); return true; }
+      if (key === 'Escape' || key === 'r' || key === 'R') { this.reviewState({ mode: null }); return true; }
+      return false;
+    }
+    const actions = {
+      j: () => this.reviewMove(1), k: () => this.reviewMove(-1),
+      a: () => this.reviewApprove(), r: () => this.reviewItem() && this.reviewState({ mode: 'reject' }),
+      e: () => this.reviewStartEdit(), v: () => this.reviewState(x => ({ variantIndex: x.variantIndex + 1 })),
+      m: () => this.reviewState(x => ({ muted: !x.muted })),
+    };
+    const action = actions[key.toLowerCase()];
+    if (!action || key.length !== 1) return false;
+    action();
+    return true;
+  }
+
+  // ---------- Clip Factory ----------
+  factoryState(patch) { this.setState(s => ({ factory: { ...s.factory, ...(typeof patch === 'function' ? patch(s.factory) : patch) } })); }
+  async factoryCall(call, after) {
+    if (this.state.factory.busy) return;
+    const epoch = this.sessionRequest;
+    this.factoryState({ busy: true, error: null });
+    try { const result = await call(); if (epoch === this.sessionRequest && !this.disposed && after) after(result); return result; }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.factoryState({ error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.factoryState({ busy: false }); }
+  }
+  async loadFactory() {
+    const epoch = this.sessionRequest;
+    this.factoryState({ loading: true, error: null });
+    try { const data = await this.api.getFactory(undefined, { query: { campaignId: this.state.factory.campaignId || null } }); if (epoch === this.sessionRequest) this.factoryState({ data, loading: false }); }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.factoryState({ loading: false, error: e.message }); }
+  }
+  addWatchFolder() {
+    const f = this.state.factory.folder;
+    const body = { campaignId: f.campaignId, kind: f.kind, path: f.path.trim(), ...(f.kind === 's3' ? { prefix: f.prefix.trim() || null, endpointUrl: f.endpointUrl.trim() || null } : {}) };
+    return this.factoryCall(() => this.api.addWatchFolder(body), data => this.factoryState(x => ({ data, folder: { ...x.folder, path: '', prefix: '' } })));
+  }
+  removeWatchFolder(id) { return this.factoryCall(() => this.api.removeWatchFolder(id), data => this.factoryState({ data })); }
+  scanFactory() { return this.factoryCall(() => this.api.scanWatchFolders(), data => { this.factoryState({ data }); this.notify('Folders scanned.'); }); }
+  openMoments(projectId) { this.factoryState({ projectId, moments: [] }); return this.factoryCall(() => this.api.listMoments(projectId), moments => this.factoryState({ moments })); }
+  approveMoment(id) { return this.factoryCall(() => this.api.approveMoment(id), moments => this.factoryState({ moments })); }
+
+  // ---------- Clipper Mode: campaigns ----------
+  campaignState(patch) { this.setState(s => ({ campaigns: { ...s.campaigns, ...(typeof patch === 'function' ? patch(s.campaigns) : patch) } })); }
+  async loadCampaigns() {
+    const epoch = this.sessionRequest;
+    this.campaignState({ loading: true, error: null });
+    try {
+      const [list, projects] = await Promise.all([this.api.listCampaigns(), this.state.projects.length ? this.state.projects : this.api.listProjects()]);
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      this.setState(s => ({ projects: s.projects.length ? s.projects : projects, campaigns: { ...s.campaigns, list, loaded: true, loading: false } }));
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.campaignState({ loading: false, error: e.message }); }
+  }
+  campaignForProject(projectId) { return this.state.campaigns.list.find(c => c.sources.includes(projectId)) || null; }
+  newCampaign() { this.campaignState({ currentId: null, form: CAMPAIGN_FORM(), brief: '', extraction: null, error: null }); this.setState({ route: 'campaignEdit' }); }
+  editCampaign(campaign) { this.campaignState({ currentId: campaign.id, form: { ...CAMPAIGN_FORM(), ...campaign }, brief: campaign.brief || '', extraction: null, error: null }); this.setState({ route: 'campaignEdit' }); }
+  editCampaignForm(patch) { this.campaignState(c => ({ form: { ...c.form, ...patch } })); }
+  async campaignAction(call, after) {
+    if (this.state.campaigns.busy) return;
+    const epoch = this.sessionRequest;
+    this.campaignState({ busy: true, error: null });
+    try {
+      const result = await call();
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      if (after) await after(result);
+      return result;
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.campaignState({ error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.campaignState({ busy: false }); }
+  }
+  // The brief is read into a draft only. Saving is always a separate, explicit step.
+  extractBrief() {
+    const brief = this.state.campaigns.brief.trim();
+    if (brief.length < 20) return this.campaignState({ error: 'Paste the whole campaign brief first.' });
+    return this.campaignAction(() => this.api.extractCampaignBrief({ brief }), (result) => this.campaignState(c => ({
+      form: { ...CAMPAIGN_FORM(), ...result.draft, brief, ...(c.currentId ? { status: c.form.status } : {}) },
+      extraction: { found: result.found, missing: result.missing, notes: result.notes },
+    })));
+  }
+  saveCampaign() {
+    const { form, currentId, brief } = this.state.campaigns;
+    const body = { ...form, brief: brief.trim() || null };
+    ['url', 'disclosure_text', 'banned_styles', 'notes'].forEach(k => { if (!body[k]) body[k] = null; });
+    ['cpm', 'max_payout_per_clip', 'min_views', 'min_seconds', 'max_seconds'].forEach(k => { body[k] = body[k] === '' || body[k] == null ? null : Number(body[k]); });
+    delete body.id; delete body.sources; delete body.created_at; delete body.updated_at;
+    return this.campaignAction(() => currentId ? this.api.updateCampaign(currentId, body) : this.api.createCampaign(body), async (saved) => {
+      await this.loadCampaigns();
+      this.openCampaign(saved.id);
+      this.notify('Campaign saved.');
+    });
+  }
+  deleteCampaign(id) {
+    return this.campaignAction(() => this.api.deleteCampaign(id), async () => { await this.loadCampaigns(); this.go('campaigns'); });
+  }
+  async openCampaign(id) {
+    this.campaignState({ currentId: id, checks: {}, error: null });
+    this.setState({ route: 'campaign' });
+    const campaign = this.state.campaigns.list.find(c => c.id === id);
+    if (campaign) await Promise.all([this.loadCampaignRenders(campaign), this.loadCampaignPosts(), this.state.social.accounts.length ? null : this.loadSocialAccounts()]);
+  }
+  async loadCampaignRenders(campaign) {
+    const entries = await Promise.all(campaign.sources.map(async (projectId) => {
+      const items = await this.api.getProjectDownloads(projectId).catch(() => []);
+      return [projectId, items.filter(i => i.kind === 'mp4' && i.renderId).map(i => ({ ...i, url: this.mediaUrl(i.url) }))];
+    }));
+    if (this.state.campaigns.currentId === campaign.id) this.campaignState({ renders: Object.fromEntries(entries) });
+  }
+  addCampaignSource(projectId) {
+    const id = this.state.campaigns.currentId;
+    return this.campaignAction(() => this.api.addCampaignSource(id, { projectId }), async (saved) => {
+      this.campaignState(c => ({ list: c.list.map(x => x.id === saved.id ? saved : x) }));
+      await this.loadCampaignRenders(saved);
+    });
+  }
+  removeCampaignSource(projectId) {
+    const id = this.state.campaigns.currentId;
+    return this.campaignAction(() => this.api.removeCampaignSource(id, projectId), (saved) => this.campaignState(c => ({ list: c.list.map(x => x.id === saved.id ? saved : x) })));
+  }
+  setCheckInput(renderId, patch) { this.campaignState(c => ({ inputs: { ...c.inputs, [renderId]: { accountId: '', caption: '', liveUrl: '', ...c.inputs[renderId], ...patch } } })); }
+  currentCampaign() { return this.state.campaigns.list.find(c => c.id === this.state.campaigns.currentId); }
+  replaceCampaign(saved) { this.campaignState(c => ({ list: c.list.map(x => x.id === saved.id ? saved : x) })); }
+  checkRender(renderId) {
+    const id = this.state.campaigns.currentId;
+    const input = this.state.campaigns.inputs[renderId] || {};
+    const account = this.currentCampaign()?.accounts.find(a => a.id === input.accountId);
+    if (!account) return this.campaignState({ error: 'Choose the account that will post this clip.' });
+    return this.campaignAction(() => this.api.checkCampaignClip(id, { renderId, platform: account.platform, caption: input.caption || '', campaignAccountId: account.id }),
+      (result) => this.campaignState(c => ({ checks: { ...c.checks, [renderId]: result } })));
+  }
+  addCampaignAccount(body) {
+    const id = this.state.campaigns.currentId;
+    return this.campaignAction(() => this.api.addCampaignAccount(id, body), (saved) => this.replaceCampaign(saved));
+  }
+  removeCampaignAccount(accountId) {
+    const id = this.state.campaigns.currentId;
+    return this.campaignAction(() => this.api.removeCampaignAccount(id, accountId), (saved) => this.replaceCampaign(saved));
+  }
+  // Manual posting: the MP4 and a caption completed with the brief's required elements.
+  exportForManualPost(renderId) {
+    const id = this.state.campaigns.currentId;
+    const input = this.state.campaigns.inputs[renderId] || {};
+    if (!input.accountId) return this.campaignState({ error: 'Choose the account that will post this clip.' });
+    return this.campaignAction(() => this.api.exportCampaignClip(id, { renderId, campaignAccountId: input.accountId }), (result) => {
+      this.setCheckInput(renderId, { caption: result.caption });
+      this.campaignState(c => ({ checks: { ...c.checks, [renderId]: result.check }, exports: { ...(c.exports || {}), [renderId]: { ...result, downloadUrl: this.mediaUrl(result.downloadUrl) } } }));
+    });
+  }
+  recordManualPost(renderId) {
+    const id = this.state.campaigns.currentId;
+    const input = this.state.campaigns.inputs[renderId] || {};
+    return this.campaignAction(() => this.api.recordCampaignPost(id, { renderId, campaignAccountId: input.accountId, caption: input.caption, liveUrl: input.liveUrl.trim() }), async () => {
+      this.setCheckInput(renderId, { liveUrl: '' });
+      await this.loadCampaignPosts();
+      this.notify('Post logged.');
+    });
+  }
+  async loadCampaignPosts() {
+    const id = this.state.campaigns.currentId;
+    try { const posts = await this.api.listCampaignPosts(id); if (this.state.campaigns.currentId === id) this.campaignState({ posts }); }
+    catch (e) { if (!this.handleAuth(e)) this.campaignState({ error: e.message }); }
+  }
+  // Editor: the pre-render check for campaign footage.
+  async checkClipBeforeRender(clipId, burnDisclosure = this.state.burnDisclosure) {
+    const campaign = this.campaignForProject(this.state.projectId);
+    if (!campaign || !clipId) return this.setState({ campaignCheck: null });
+    try {
+      const result = await this.api.checkCampaignClip(campaign.id, { projectId: this.state.projectId, clipId, burnDisclosure });
+      if (this.state.previewId === clipId) this.setState({ campaignCheck: result });
+    } catch (e) { if (!this.handleAuth(e)) this.setState({ campaignCheck: null }); }
+  }
+  setBurnDisclosure(on) { this.setState({ burnDisclosure: on }); this.checkClipBeforeRender(this.state.previewId, on); }
+
+  // ---------- Auto-posting queue ----------
+  autopostForm(settings, social) {
+    if (settings) return JSON.parse(JSON.stringify({ tiktok: { privacy: '', allow_comment: false, allow_duet: false, allow_stitch: false, is_aigc: false, consent: false }, ...settings, tiktok: settings.tiktok || { privacy: '', allow_comment: false, allow_duet: false, allow_stitch: false, is_aigc: false, consent: false } }));
+    const connected = (social.accounts || []).filter(a => a.status === 'connected').map(a => a.platform);
+    let timezone = 'UTC';
+    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (_) {}
+    return {
+      timezone, slots: ['09:00', '13:00', '18:00'],
+      platforms: ['youtube', 'tiktok', 'x'].filter(p => connected.includes(p)),
+      youtube: { visibility: (social.platforms || []).find(p => p.platform === 'youtube')?.private_only ? 'private' : 'public', made_for_kids: false, contains_synthetic_media: false },
+      tiktok: { privacy: '', allow_comment: false, allow_duet: false, allow_stitch: false, is_aigc: false, consent: false },
+      instagram: { share_to_feed: true },
+    };
+  }
+  async loadAutopost(quiet = false) {
+    clearTimeout(this.autopostTimer);
+    const epoch = this.sessionRequest;
+    if (!quiet) this.setState(s => ({ autopost: { ...s.autopost, loading: true, error: null } }));
+    try {
+      const [data, social] = await Promise.all([this.api.getAutopost(), this.api.listSocialAccounts()]);
+      if (epoch !== this.sessionRequest || this.disposed || this.state.route !== 'autopost') return;
+      this.setState(s => {
+        const ids = new Set(data.candidates.map(c => c.render_id));
+        const selected = Object.fromEntries(Object.entries(s.autopost.selected).filter(([id, on]) => on && ids.has(id)));
+        // Keep unsaved edits on background refreshes.
+        const form = quiet && s.autopost.form ? s.autopost.form : this.autopostForm(data.settings, social);
+        return { social: { ...s.social, ...social }, autopost: { ...s.autopost, loading: false, data, form, selected, dirty: quiet ? s.autopost.dirty : !data.settings } };
+      });
+      if (!quiet && social.accounts.some(a => a.platform === 'tiktok' && a.status === 'connected')) {
+        this.api.getTikTokCreatorInfo().then(creator => { if (epoch === this.sessionRequest) this.setState(s => ({ autopost: { ...s.autopost, creator } })); }).catch(() => {});
+      }
+    } catch (e) {
+      if (epoch === this.sessionRequest && !this.handleAuth(e)) this.setState(s => ({ autopost: { ...s.autopost, loading: false, error: e.message } }));
+    }
+    // Shorts move through the queue in the background: refresh while this page is open.
+    if (epoch === this.sessionRequest && !this.disposed && this.state.route === 'autopost') this.autopostTimer = setTimeout(() => this.loadAutopost(true), 20000);
+  }
+  editAutopost(patch) { this.setState(s => ({ autopost: { ...s.autopost, form: { ...s.autopost.form, ...patch }, dirty: true, error: null } })); }
+  async autopostAction(call, success) {
+    if (this.state.autopost.busy) return;
+    const epoch = this.sessionRequest;
+    this.setState(s => ({ autopost: { ...s.autopost, busy: true, error: null } }));
+    try {
+      const data = await call();
+      if (epoch !== this.sessionRequest || this.disposed) return;
+      this.setState(s => ({ autopost: { ...s.autopost, data, ...(success ? success(s.autopost, data) : {}) } }));
+      return data;
+    } catch (e) {
+      if (epoch === this.sessionRequest && !this.handleAuth(e)) this.setState(s => ({ autopost: { ...s.autopost, error: e.message } }));
+    } finally {
+      if (epoch === this.sessionRequest) this.setState(s => ({ autopost: { ...s.autopost, busy: false } }));
+    }
+  }
+  saveAutopostSettings() {
+    const f = this.state.autopost.form;
+    const body = { timezone: f.timezone, slots: f.slots, platforms: f.platforms, youtube: f.youtube, instagram: f.instagram };
+    if (f.platforms.includes('tiktok')) body.tiktok = f.tiktok;
+    return this.autopostAction(() => this.api.saveAutopostSettings(body), (a, data) => ({ dirty: false, form: this.autopostForm(data.settings, this.state.social) }))
+      .then(data => data && this.notify('Posting settings saved.'));
+  }
+  queueAutopost() {
+    const ids = Object.keys(this.state.autopost.selected).filter(id => this.state.autopost.selected[id]);
+    if (!ids.length || !this.state.autopost.approved) return;
+    return this.autopostAction(() => this.api.queueAutopost({ render_ids: ids, approved: true }), () => ({ selected: {}, approved: false }))
+      .then(data => data && this.notify(ids.length === 1 ? 'Short queued.' : ids.length + ' Shorts queued.'));
+  }
+  removeAutopost(item) { return this.autopostAction(() => this.api.removeAutopostItem(item.id)); }
+  retryAutopost(item) { return this.autopostAction(() => this.api.retryAutopostItem(item.id)); }
   async loadUsage() {
     this.setState({ usageLoading: true, usageError: null });
-    try { const result = await this.api.getUsage(); this.setState({ usageEntries: result.entries || [] }); await this.refreshMe(); }
+    try { const result = await this.api.getUsage(); this.setState({ usageEntries: result.entries || [], usageAi: result.ai || null }); await this.refreshMe(); }
     catch (e) { if (!this.handleAuth(e)) this.setState({ usageError: e.message }); }
     finally { this.setState({ usageLoading: false }); }
   }
@@ -425,6 +895,7 @@ class Component extends DCLogic {
   async openProject(p) {
     this.stopPolling();
     this.setState({ projectId: p.id, project: p, transcript: null, clipsRes: null, drafts: {}, selected: {}, status: null, renderedClips: [], result: null, renderError: null, previewId: null });
+    if (!this.state.campaigns.loaded) this.loadCampaigns();
     if (p.status === 'expired') return this.notify('This project’s analysis has expired under the 30-day retention policy.');
     if (p.status === 'ready') return this.openSuggestions(p.id);
     this.setState({ route: 'processing' });
@@ -532,13 +1003,6 @@ class Component extends DCLogic {
     const body = { goal: np.goal, instruction: np.instruction, avoid: parseAvoid(np.avoid) };
     this.setNp({ busy: true, error: null, code: null });
     try {
-      if (np.tab === 'url') {
-        const p = await this.api.createYoutubeProject({ url: np.url, rightsConfirmed: np.rights });
-        this.setState({ projectId: p.id, project: p, route: 'processing', status: null, transcript: null, clipsRes: null, selected: {} });
-        await this.api.processProject(p.id, body, { idempotencyKey: idem() });
-        this.afterStart();
-        return;
-      }
       if (!file) throw new Error('Choose a source video file to upload.');
       const up = await this.api.createUpload(np.source);
       this.setState((s) => ({ projectId: up.projectId, project: up.project, route: 'processing', status: null, uploading: true, uploadPct: 0, transcript: null, clipsRes: null, selected: {}, pendingPreviewUrl: null, pendingFile: null, previewUrls: previewUrl ? { ...s.previewUrls, [up.projectId]: previewUrl } : s.previewUrls }));
@@ -555,7 +1019,7 @@ class Component extends DCLogic {
     } finally { this.setState({ uploading: false }); this.setNp({ busy: false }); }
   }
   afterStart() {
-    this.setNp({ source: null, instruction: '', avoid: '', url: '', rights: false });
+    this.setNp({ source: null, instruction: '', avoid: '' });
     this.refreshMe(); this.pollStatus(); this.startPolling();
   }
 
@@ -646,6 +1110,79 @@ class Component extends DCLogic {
     this.saveCaptions({ keepFillers: !track.keepFillers });
   }
 
+  /* clip length: the creator moves a suggested clip's start or end */
+  savedClip(clipId) { return this.state.clipsRes?.clips.find((c) => c.id === clipId) || null; }
+  clipTiming(clipId) {
+    const t = this.state.timing, clip = this.savedClip(clipId);
+    return t.clipId === clipId && t.draft ? t.draft : clip ? { start: clip.start, end: clip.end } : null;
+  }
+  // Moves one edge. The preview follows at once; saving runs in the background, newest value last.
+  setClipEdge(clipId, edge, value) {
+    const current = this.clipTiming(clipId);
+    if (!current || !Number.isFinite(value)) return;
+    const max = this.state.project?.durationSec || Infinity;
+    this.applyClipTiming(clipId, { ...current, [edge]: Math.round(Math.min(Math.max(0, value), max) * 10) / 10 }, edge);
+  }
+  nudgeClip(clipId, edge, delta) {
+    const current = this.clipTiming(clipId);
+    if (current) this.setClipEdge(clipId, edge, current[edge] + delta);
+  }
+  resetClipTiming(clipId) {
+    const clip = this.savedClip(clipId);
+    if (clip && clip.aiStart != null) this.applyClipTiming(clipId, { start: clip.aiStart, end: clip.aiEnd }, 'start');
+  }
+  applyClipTiming(clipId, next, edge) {
+    const fail = (error) => this.setState((s) => ({ timing: { ...s.timing, clipId, error } }));
+    if (next.end - next.start < 3) return fail('A clip must be at least 3 seconds long.');
+    if (next.end - next.start > 180) return fail('A clip can be at most 3 minutes long.');
+    // Rebuilding captions for a new range replaces caption edits: ask first.
+    const cap = this.state.captions, t = this.state.timing;
+    if (cap.clipId === clipId && (cap.dirty || cap.track?.edited) && !(t.clipId === clipId && t.allowCaptionReset)) {
+      return this.setState({ timing: { clipId, draft: null, saving: false, error: null, confirm: { ...next, edge }, seek: t.seek } });
+    }
+    this.setState((s) => ({ timing: { ...s.timing, clipId, draft: next, error: null, confirm: false, seek: seekFor(next, edge, s.timing.seek) } }));
+    this.flushClipTiming(clipId);
+  }
+  confirmClipTiming() {
+    const { confirm, clipId } = this.state.timing;
+    if (!confirm) return;
+    const { edge, ...next } = confirm;
+    this.setState((s) => ({ timing: { ...s.timing, draft: next, confirm: false, allowCaptionReset: true, seek: seekFor(next, edge, s.timing.seek) } }));
+    this.flushClipTiming(clipId);
+  }
+  cancelClipTiming() { this.setState((s) => ({ timing: { ...s.timing, confirm: false } })); }
+  async flushClipTiming(clipId) {
+    await null;
+    if (this.timingBusy) return;
+    const projectId = this.state.projectId;
+    this.timingBusy = true;
+    try {
+      for (;;) {
+        const t = this.state.timing, clip = this.savedClip(clipId);
+        if (t.clipId !== clipId || !t.draft || !clip || this.state.projectId !== projectId) break;
+        if (t.draft.start === clip.start && t.draft.end === clip.end) break;
+        const sent = t.draft;
+        this.setState((s) => ({ timing: { ...s.timing, saving: true } }));
+        const result = await this.api.adjustClip(projectId, clipId, { start: sent.start, end: sent.end, resetCaptions: !!t.allowCaptionReset });
+        if (this.state.projectId !== projectId) break;
+        this.setState((s) => ({
+          clipsRes: s.clipsRes && { ...s.clipsRes, clips: s.clipsRes.clips.map((c) => (c.id === clipId ? result.clip : c)) },
+          captions: result.captions && s.captions.clipId === clipId ? { ...s.captions, track: result.captions, draft: result.captions.chunks, dirty: false, confirmReset: false, texts: {} } : s.captions,
+          // Keep a newer value the creator picked while this one was saving.
+          timing: { ...s.timing, saving: false, allowCaptionReset: false, draft: s.timing.draft === sent ? null : s.timing.draft },
+        }));
+      }
+    } catch (e) {
+      if (!this.handleAuth(e)) {
+        const confirm = e.code === 'CAPTIONS_EDITED' && this.state.timing.draft ? { ...this.state.timing.draft, edge: 'start' } : false;
+        this.setState((s) => ({ timing: { ...s.timing, saving: false, draft: null, confirm, error: confirm ? null : e.message } }));
+      }
+    } finally {
+      this.timingBusy = false;
+      this.setState((s) => (s.timing.saving ? { timing: { ...s.timing, saving: false } } : null));
+    }
+  }
+
   async renderClip(clipId) {
     if (this.state.renderingId) return;
     const projectId = this.state.projectId;
@@ -656,9 +1193,14 @@ class Component extends DCLogic {
       this.setState({ renderError: 'Save your caption edits before rendering.' });
       return;
     }
+    if (this.state.timing.clipId === clipId && (this.state.timing.draft || this.state.timing.confirm)) {
+      this.setState({ renderError: this.state.timing.confirm ? 'Confirm or cancel the new clip length before rendering.' : 'Saving the new clip length… try again in a moment.' });
+      return;
+    }
     this.setState({ renderingId: clipId, renderError: null });
     try {
-      const result = await this.api.renderClip(projectId, { clipId, resolution: this.state.resolution, captions: burnCaptions, framing });
+      const campaign = this.campaignForProject(projectId);
+      const result = await this.api.renderClip(projectId, { clipId, resolution: this.state.resolution, captions: burnCaptions, framing, ...(campaign ? { burnDisclosure: this.state.burnDisclosure } : {}) });
       if (this.state.projectId !== projectId || !this.state.me) return result;
       const rendered = { ...result, url: this.mediaUrl(result.url), downloadUrl: this.mediaUrl(result.downloadUrl || result.url), hook: clip?.hook };
       this.setState({ result: rendered, ...(this.state.route === 'editor' && this.state.previewId === clipId ? { route: 'result' } : {}) });
@@ -688,26 +1230,21 @@ class Component extends DCLogic {
 
   /* ---------- Story Mode ---------- */
   storyState(patch) { this.setState((s) => ({ story: { ...s.story, ...(typeof patch === 'function' ? patch(s.story) : patch) } })); }
-  stopStoryPolling() { clearTimeout(this.storyPoller); this.storyPoller = null; }
+  stopStoryPolling() { clearTimeout(this.storyPoller); this.storyPoller = null; clearTimeout(this.storySaveTimer); this.storySaveTimer = null; }
   async loadStoryOptions(force = false) {
     const epoch = this.sessionRequest;
     try {
-      const [genres, voices, assets] = await Promise.all([
+      const [genres, presets, assets] = await Promise.all([
         this.storyOptionsLoaded && !force ? null : this.api.listStoryGenres(),
-        this.storyOptionsLoaded && !force ? null : this.api.listStoryVoices(),
+        this.storyOptionsLoaded && !force ? null : this.api.listStoryPresets(),
         this.api.listStoryAssets(),
       ]);
       if (epoch !== this.sessionRequest || this.disposed) return;
       this.storyOptionsLoaded = true;
-      this.storyState((st) => {
+      this.storyState(() => {
         const next = { assets, optionsError: null };
         if (genres) Object.assign(next, { genres: genres.genres, lengths: genres.lengths });
-        if (voices) {
-          const usable = voices.providers.filter((p) => p.available);
-          const provider = usable.find((p) => p.id === voices.defaultProvider) || usable[0];
-          Object.assign(next, { providers: voices.providers, defaultProvider: voices.defaultProvider });
-          if (!st.voiceChoice.provider && provider) next.voiceChoice = { provider: provider.id, voice: provider.voices[0]?.id, speed: provider.defaultSpeed };
-        }
+        if (presets) next.presets = presets;
         return next;
       });
     } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.storyState({ optionsError: e.message }); }
@@ -739,7 +1276,8 @@ class Component extends DCLogic {
   }
   async openStory(id, story = null) {
     this.go('story');
-    this.storyState({ currentId: id, current: null, draft: null, dirty: false, busy: null, scriptError: null, loadError: null, audioUrl: null, audioFor: null, renders: [], renderChoice: null, imageLinks: [] });
+    this.stopStoryPolling();
+    this.storyState({ currentId: id, current: null, pending: {}, saving: false, saveError: null, busy: null, actionError: null, loadError: null, renders: [], selectedId: null, library: null, libraryOpen: false, upload: null, sampleClip: null });
     this.loadStoryOptions();
     if (story) this.showStory(story);
     else await this.reloadStory();
@@ -751,29 +1289,16 @@ class Component extends DCLogic {
     try { const story = await this.api.getStory(id); if (epoch === this.sessionRequest && id === this.state.story.currentId) this.showStory(story); }
     catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.storyState({ loadError: e.message }); }
   }
-  // Show the server's story; keep unsaved script edits; follow running jobs.
+  // Show the server's story; unsaved edits stay on top of it; follow background jobs.
   showStory(story) {
     const before = this.state.story.current;
-    const settings = story.renderSettings, bg = settings.background;
-    this.storyState((st) => ({
-      current: story,
-      draft: st.dirty && st.draft ? st.draft : JSON.parse(JSON.stringify(story.script)),
-      voiceChoice: story.voice ? { provider: story.voice.provider, voice: story.voice.voice, speed: story.voice.speed } : st.voiceChoice,
-      renderChoice: st.renderChoice && before?.id === story.id ? st.renderChoice : { ...settings, background: { kind: bg.kind, id: bg.id || bg.name || bg.projectId } },
-    }));
-    const voiceKey = story.voice ? story.revision + ':' + story.voice.durationSec + story.voice.voice + story.voice.speed : null;
-    if (story.voice && this.state.story.audioFor !== voiceKey && story.status !== 'voicing') this.loadStoryAudio(story.id, voiceKey);
-    if (before && before.status === 'rendering' && story.status === 'rendered') { this.loadStoryRenders(); this.loadStoryImages(story); this.notify('Your Short is ready.'); }
-    if (!before && story.images) this.loadStoryImages(story);
-    if (before && before.status === 'voicing' && story.status === 'voiced') this.notify('The voice is ready. Have a listen.');
-    this.stopStoryPolling();
-    // Follow a running job while the story is on screen (checked when the timer fires).
-    if (STORY_JOBS.includes(story.status)) this.storyPoller = setTimeout(() => { if (this.state.route === 'story') this.reloadStory(); }, 1500);
-  }
-  async loadStoryAudio(id, key) {
-    this.storyState({ audioFor: key });
-    try { const link = await this.api.getStoryVoicePlayback(id); if (id === this.state.story.currentId) this.storyState({ audioUrl: this.mediaUrl(link.url) }); }
-    catch (e) { this.handleAuth(e); }
+    const ids = story.script.scenes.map((s) => s.id);
+    this.storyState((st) => ({ current: story, selectedId: ids.includes(st.selectedId) ? st.selectedId : ids[0] }));
+    if (before && before.status === 'rendering' && story.status === 'rendered') { this.loadStoryRenders(); this.notify('Your Short is ready.'); }
+    if (before && before.status === 'previewing' && story.status !== 'previewing' && !story.tasks) this.notify('Preview ready.');
+    clearTimeout(this.storyPoller);
+    // Follow a running job or queued previews while the story is on screen.
+    if (STORY_JOBS.includes(story.status) || story.tasks > 0) this.storyPoller = setTimeout(() => { if (this.state.route === 'story') this.reloadStory(); }, 1500);
   }
   async loadStoryRenders() {
     const id = this.state.story.currentId;
@@ -784,56 +1309,133 @@ class Component extends DCLogic {
       this.storyState({ renders: renders.map((r) => ({ ...r, url: this.mediaUrl(r.url), downloadUrl: this.mediaUrl(r.downloadUrl), playUrl: this.mediaUrl(r.url), downloadHref: this.mediaUrl(r.downloadUrl), createdLabel: new Date(r.createdAt).toLocaleString(), expiresLabel: fmtDate(r.expiresAt) })) });
     } catch (e) { this.handleAuth(e); }
   }
-  async loadStoryImages(story) {
-    if (!story.images) return this.storyState({ imageLinks: [] });
-    try {
-      const { scenes } = await this.api.getStoryImageLinks(story.id);
-      if (story.id === this.state.story.currentId) this.storyState({ imageLinks: scenes.map((s) => ({ ...s, url: this.mediaUrl(s.url) })) });
-    } catch (e) { this.handleAuth(e); }
+
+  // Autosave: edits wait in `pending` (per scene, and 'video' for video settings) and
+  // are saved one request at a time, each with the latest revision.
+  queueStoryEdit(key, patch, delay = 700) {
+    this.storyState((st) => ({ pending: { ...st.pending, [key]: { ...(st.pending[key] || {}), ...patch } }, saveError: null }));
+    clearTimeout(this.storySaveTimer);
+    this.storySaveTimer = setTimeout(() => this.flushStoryEdits(), delay);
   }
-  editStoryField(field, value) { this.storyState((st) => ({ draft: { ...st.draft, [field]: value }, dirty: true, scriptError: null })); }
-  editStoryScene(index, field, value) {
-    this.storyState((st) => ({ draft: { ...st.draft, scenes: st.draft.scenes.map((scene, i) => (i === index ? { ...scene, [field]: value } : scene)) }, dirty: true, scriptError: null }));
+  async flushStoryEdits() {
+    clearTimeout(this.storySaveTimer); this.storySaveTimer = null;
+    if (this.storySaving) return this.storySaving;
+    this.storySaving = (async () => {
+      // Yield first: the finally below must run after this promise is stored.
+      await null;
+      const epoch = this.sessionRequest;
+      this.storyState({ saving: true });
+      try {
+        let retried = false;
+        for (;;) {
+          const st = this.state.story;
+          const key = Object.keys(st.pending)[0];
+          if (!key || !st.current || epoch !== this.sessionRequest) break;
+          const patch = st.pending[key], id = st.current.id, revision = st.current.revision;
+          try {
+            const story = key === 'video'
+              ? await this.api.updateStorySettings(id, { revision, ...patch })
+              : await this.api.updateStoryScene(id, Number(key), { revision, ...patch });
+            if (epoch !== this.sessionRequest || id !== this.state.story.currentId) return;
+            // Keep anything typed while this request was on its way.
+            this.storyState((x) => {
+              const rest = { ...x.pending }, now = rest[key] || {};
+              const left = Object.fromEntries(Object.entries(now).filter(([f, v]) => v !== patch[f]));
+              if (Object.keys(left).length) rest[key] = left; else delete rest[key];
+              return { pending: rest };
+            });
+            this.showStory(story);
+            retried = false;
+          } catch (e) {
+            if (epoch !== this.sessionRequest || this.handleAuth(e)) return;
+            if (e.code === 'STALE_REVISION' && !retried) { retried = true; await this.reloadStory(); continue; }
+            // A rejected edit is dropped (the field shows the saved value) and explained.
+            this.storyState((x) => { const rest = { ...x.pending }; delete rest[key]; return { pending: rest, saveError: e.message }; });
+            if (e.code === 'STORY_BUSY' || e.code === 'NOT_FOUND') await this.reloadStory();
+          }
+        }
+      } finally { this.storySaving = null; this.storyState({ saving: false }); }
+    })();
+    return this.storySaving;
   }
-  // Run one story action: busy flag, readable error, then show the returned story.
-  async storyAction(busy, call, errorKey = 'scriptError') {
+  // A one-off editor action, run after pending edits are saved; shows the returned story.
+  async storyAction(busy, call) {
     const st = this.state.story;
     if (st.busy || !st.current) return;
-    const epoch = this.sessionRequest, id = st.current.id;
-    this.storyState({ busy, scriptError: null });
+    await this.flushStoryEdits();
+    const epoch = this.sessionRequest, id = this.state.story.current.id;
+    this.storyState({ busy, actionError: null });
     try {
-      const story = await call(id, st.current.revision);
-      if (epoch !== this.sessionRequest || id !== this.state.story.currentId) return;
-      this.storyState({ dirty: false, draft: null });
-      this.showStory(story);
+      const story = await call(id, this.state.story.current.revision);
+      if (epoch !== this.sessionRequest || id !== this.state.story.currentId) return story;
+      if (story && story.script) this.showStory(story);
+      return story;
     } catch (e) {
       if (epoch !== this.sessionRequest || this.handleAuth(e)) return;
-      this.storyState({ [errorKey]: e.message });
+      this.storyState({ actionError: e.message });
       if (e.code === 'STALE_REVISION' || e.code === 'STORY_BUSY') await this.reloadStory();
     } finally { this.storyState({ busy: null }); }
   }
-  saveStoryScript() { const draft = this.state.story.draft; return this.storyAction('save', (id, revision) => this.api.updateStoryScript(id, { revision, script: draft })); }
-  regenerateStory(shorten = false) { return this.storyAction(shorten ? 'shorten' : 'regenerate', (id, revision) => this.api.regenerateStoryScript(id, { revision, shorten })); }
-  generateStoryVoice() { const c = this.state.story.voiceChoice; return this.storyAction('voice', (id, revision) => this.api.requestStoryVoice(id, { revision, provider: c.provider, voice: c.voice, speed: c.speed })); }
-  renderStoryShort() { const c = this.state.story.renderChoice; return this.storyAction('render', (id, revision) => this.api.renderStory(id, { revision, background: c.background, music: c.music || null, captionPreset: c.captionPreset, captions: c.captions, titleCard: c.titleCard, newImages: !!c.newImages })).then(() => this.storyState((x) => ({ renderChoice: x.renderChoice && { ...x.renderChoice, newImages: false } }))); }
-  setStoryVoice(patch) {
-    this.storyState((st) => {
-      const next = { ...st.voiceChoice, ...patch };
-      if (patch.provider && patch.provider !== st.voiceChoice.provider) {
-        const p = st.providers.find((x) => x.id === patch.provider);
-        Object.assign(next, { voice: p?.voices[0]?.id, speed: p?.defaultSpeed ?? 1 });
-      }
-      return { voiceChoice: next };
-    });
+  moveStoryScene(sceneId, delta) {
+    const order = this.state.story.current.script.scenes.map((s) => s.id);
+    const from = order.indexOf(sceneId), to = from + delta;
+    if (from < 0 || to < 0 || to >= order.length) return;
+    order.splice(to, 0, order.splice(from, 1)[0]);
+    return this.storyAction('reorder', (id, revision) => this.api.reorderStoryScenes(id, { revision, order }));
+  }
+  dropStoryScene(dragId, targetId) {
+    const order = this.state.story.current.script.scenes.map((s) => s.id);
+    const from = order.indexOf(dragId), to = order.indexOf(targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    // Dropped on a later scene: lands after it; on an earlier one: before it.
+    order.splice(from, 1);
+    order.splice(to, 0, dragId);
+    return this.storyAction('reorder', (id, revision) => this.api.reorderStoryScenes(id, { revision, order }));
+  }
+  async storySample(preset, sceneId) {
+    const id = this.state.story.currentId;
+    if (!preset || !id) return;
+    this.storyState({ sampleClip: { preset, loading: true, url: null, error: null } });
+    try {
+      const link = await this.api.sampleStoryVoice(id, { preset, sceneId: sceneId ?? null });
+      if (id === this.state.story.currentId) this.storyState({ sampleClip: { preset, loading: false, url: this.mediaUrl(link.url), error: null } });
+    } catch (e) { if (!this.handleAuth(e)) this.storyState({ sampleClip: { preset, loading: false, url: null, error: e.message } }); }
+  }
+  async loadStoryLibrary() {
+    const id = this.state.story.currentId;
+    try {
+      const { images } = await this.api.listStoryImages(id);
+      if (id === this.state.story.currentId) this.storyState({ library: images.map((i) => ({ ...i, url: this.mediaUrl(i.url) })) });
+    } catch (e) { if (!this.handleAuth(e)) this.storyState({ actionError: e.message }); }
+  }
+  async uploadStoryImage() {
+    const st = this.state.story, form = st.upload;
+    if (!form || !form.file || form.busy) return;
+    const id = st.current.id, sceneId = st.selectedId;
+    this.storyState({ upload: { ...form, busy: true, error: null } });
+    try {
+      const query = { licence: form.licence, rightsConfirmed: form.rights ? 'true' : 'false', filename: form.file.name || 'image', credit: form.credit.trim(), sourceUrl: form.sourceUrl.trim() };
+      const image = await this.api.uploadStoryImage(id, form.file, { query });
+      if (id !== this.state.story.currentId) return;
+      this.storyState({ upload: null });
+      this.queueStoryEdit(String(sceneId), { image: { assetId: image.id } }, 0);
+      this.loadStoryLibrary();
+    } catch (e) { if (!this.handleAuth(e)) this.storyState((x) => ({ upload: x.upload && { ...x.upload, busy: false, error: e.message } })); }
+  }
+  renderStoryShort() {
+    const cur = this.state.story.current, saved = cur.renderSettings;
+    const voiceStale = cur.scenes.some((s) => cur.script.scenes.find((x) => x.id === s.id)?.enabled !== false && s.voice !== 'ready');
+    const bg = saved.background;
+    return this.storyAction('render', (id, revision) => this.api.renderStory(id, { revision, voiceStale, background: { kind: bg.kind, id: bg.id || bg.name || bg.projectId }, music: saved.music || null, captionPreset: saved.captionPreset, captions: saved.captions, titleCard: saved.titleCard }));
   }
   async deleteStory() {
     const story = this.state.story.current;
     if (!story || !window.confirm(`Delete “${story.title}” and its rendered Shorts? This cannot be undone.`)) return;
     try { await this.api.deleteStory(story.id); this.notify('Story deleted.'); this.go('stories'); }
-    catch (e) { if (!this.handleAuth(e)) this.storyState({ scriptError: e.message }); }
+    catch (e) { if (!this.handleAuth(e)) this.storyState({ actionError: e.message }); }
   }
   storyView() {
-    const st = this.state.story, cur = st.current, draft = st.draft;
+    const st = this.state.story, cur = st.current;
     const genreLabel = (id) => st.genres.find((g) => g.id === id)?.label || id;
     const f = st.form, text = (f.mode === 'topic' ? f.topic : f.story).trim();
     const base = {
@@ -845,37 +1447,72 @@ class Component extends DCLogic {
       list: st.list.map((item) => ({ ...item, genreLabel: genreLabel(item.genre), updatedLabel: fmtDate(item.updatedAt) })),
       backgrounds: st.assets?.backgrounds || [], music: st.assets?.music || [], captionPresets: st.assets?.captionPresets || [],
     };
-    if (!cur || !draft) return base;
-    const words = draft.scenes.map((scene) => spokenWords(scene.narration || ''));
-    const total = words.reduce((a, b) => a + b, 0);
-    const estimate = Math.round(total * 60 / 140 + 0.25 * Math.max(0, draft.scenes.length - 1));
+    if (!cur) return base;
+    const voices = st.presets?.voices || [], styles = st.presets?.styles || [];
+    const video = { ...cur.defaults, title: cur.script.title, hook: cur.script.hook, ...cur.renderSettings, ...(st.pending.video || {}) };
+    const infoOf = (id) => cur.scenes.find((s) => s.id === id) || {};
+    const scenes = cur.script.scenes.map((scene, index) => {
+      const pending = st.pending[scene.id] || {};
+      const shown = { ...scene, ...pending };
+      const info = infoOf(scene.id);
+      const words = spokenWords(shown.narration || '');
+      return {
+        ...shown, index, number: index + 1, info, dirty: Object.keys(pending).length > 0,
+        wordsLabel: `${words} ${words === 1 ? 'word' : 'words'} · about ${Math.round(info.spokenSeconds ?? words * 60 / 140)} s`,
+        voiceLabel: { ready: 'Voice ready', stale: 'Voice out of date', missing: 'Not voiced yet', none: 'No voice chosen' }[pending.narration !== undefined || pending.voicePreset !== undefined ? 'stale' : info.voice] || '',
+        thumbnailUrl: info.thumbnailUrl ? this.mediaUrl(info.thumbnailUrl) : null,
+        previewUrl: info.preview?.url ? this.mediaUrl(info.preview.url) : null,
+      };
+    });
+    const selected = scenes.find((s) => s.id === st.selectedId) || scenes[0];
+    const busy = STORY_JOBS.includes(cur.status);
+    const enabled = scenes.filter((s) => s.enabled !== false);
+    const needVoice = enabled.filter((s) => s.info.voice !== 'ready').length;
+    const total = cur.script.scenes.reduce((a, s) => a + spokenWords(s.narration), 0);
     const [low, high] = cur.wordBudget;
-    const voice = cur.voice, jobRunning = STORY_JOBS.includes(cur.status);
-    const voiceReady = !!voice && !voice.stale && !st.dirty;
-    const provider = st.providers.find((p) => p.id === st.voiceChoice.provider);
-    const rendered = st.renders.length > 0 && cur.status === 'rendered';
-    const warnings = st.dirty ? [] : cur.warnings;
+    const voiceName = (id) => voices.find((p) => p.id === id)?.label;
+    const styleName = (id) => styles.find((p) => p.id === id)?.label;
+    const editScene = (id, field, value, delay) => this.queueStoryEdit(String(id), { [field]: value }, delay);
     return {
       ...base,
-      warnings, jobRunning, voiceReady,
-      wordLine: `${total} words · budget ${low}–${high} · about ${estimate} s`,
-      sceneWords: words.map((n) => n + (n === 1 ? ' word' : ' words')),
-      canShorten: !st.dirty && (total > high || !!voice?.tooLong || warnings.some((w) => /60/.test(w))),
-      canVoice: !st.dirty && !jobRunning && !st.busy && !!provider?.available && !!st.voiceChoice.voice,
-      canRender: voiceReady && !jobRunning && !st.busy && !!st.renderChoice?.background,
-      providers: st.providers,
-      steps: [
-        { label: 'Script', state: st.dirty ? 'current' : 'done', detail: st.dirty ? 'Unsaved changes' : `${total} words, about ${estimate} s` },
-        { label: 'Voice', state: voiceReady ? 'done' : st.dirty ? 'todo' : 'current', detail: cur.status === 'voicing' ? 'Generating…' : voice ? (voice.stale ? 'Out of date' : `${Math.round(voice.durationSec)} s`) : cur.status === 'voice_failed' ? 'Failed' : 'Not generated' },
-        { label: 'Render', state: rendered && voiceReady ? 'done' : voiceReady ? 'current' : 'todo', detail: cur.status === 'rendering' ? 'Rendering…' : cur.status === 'render_failed' ? 'Failed' : st.renders.length ? 'Short ready' : 'Not rendered' },
-      ],
-      editField: (field, value) => this.editStoryField(field, value),
-      editScene: (i, field, value) => this.editStoryScene(i, field, value),
-      saveScript: () => this.saveStoryScript(),
-      discard: () => this.storyState({ draft: JSON.parse(JSON.stringify(cur.script)), dirty: false, scriptError: null }),
-      regenerate: () => this.regenerateStory(false), shorten: () => this.regenerateStory(true),
-      setVoice: (patch) => this.setStoryVoice(patch), generateVoice: () => this.generateStoryVoice(),
-      setRender: (patch) => this.storyState((x) => ({ renderChoice: { ...x.renderChoice, ...patch } })), render: () => this.renderStoryShort(),
+      voices, styles, video, scenes, selected, busy,
+      jobRunning: busy,
+      totalLabel: `${enabled.length} of ${scenes.length} scenes on · about ${Math.round(cur.totalSeconds)} s`,
+      wordLine: `${total} words · budget ${low}–${high}`,
+      warnings: cur.warnings,
+      canShorten: !busy && (total > high || cur.warnings.some((w) => /60/.test(w))),
+      saveLabel: st.saveError ? 'Not saved' : st.saving || Object.keys(st.pending).length ? 'Saving…' : 'All changes saved',
+      voiceDefaultLabel: voiceName(video.voicePreset) ? `Video default (${voiceName(video.voicePreset)})` : 'Video default',
+      styleDefaultLabel: styleName(video.stylePreset) ? `Video default (${styleName(video.stylePreset)})` : 'Video default',
+      needVoice,
+      renderLabel: cur.status === 'rendering' ? 'Rendering…' : needVoice ? `Voice ${needVoice} scene${needVoice === 1 ? '' : 's'} and render` : 'Render final',
+      noVoice: enabled.some((s) => s.info.voice === 'none' && !s.voicePreset) && !video.voicePreset,
+      canRender: !busy && !st.busy && enabled.length > 0 && !enabled.some((s) => s.info.voice === 'none' && !s.voicePreset && !video.voicePreset),
+      previewAllUrl: cur.preview?.url ? this.mediaUrl(cur.preview.url) : null,
+      select: (id) => this.storyState({ selectedId: id, upload: null, libraryOpen: false }),
+      editScene,
+      editVideo: (field, value, delay = 0) => this.queueStoryEdit('video', { [field]: value }, delay),
+      retrySave: () => this.flushStoryEdits(),
+      move: (id, delta) => this.moveStoryScene(id, delta),
+      drop: (dragId, targetId) => this.dropStoryScene(dragId, targetId),
+      duplicate: (id) => this.storyAction('duplicate', (sid, revision) => this.api.duplicateStoryScene(sid, id, { revision })),
+      removeScene: (id) => window.confirm('Delete this scene? You can’t undo a delete.') && this.storyAction('delete', (sid, revision) => this.api.deleteStoryScene(sid, id, undefined, { query: { revision } })),
+      undo: (id) => this.storyAction('undo', (sid, revision) => this.api.undoStoryScene(sid, id, { revision })),
+      regenerateScene: (id) => this.storyAction('regenerate-scene', (sid, revision) => this.api.regenerateStoryScene(sid, id, { revision })),
+      preview: (id) => this.storyAction('preview', (sid) => this.api.previewStoryScene(sid, id)),
+      previewAll: () => this.storyAction('preview-all', (sid) => this.api.previewStory(sid)),
+      sample: (preset, sceneId) => this.storySample(preset, sceneId),
+      openLibrary: () => { this.storyState({ libraryOpen: true, upload: null }); this.loadStoryLibrary(); },
+      closeLibrary: () => this.storyState({ libraryOpen: false }),
+      chooseImage: (image) => { this.storyState({ libraryOpen: false }); editScene(selected.id, 'image', { assetId: image.id }, 0); },
+      clearImage: () => editScene(selected.id, 'image', null, 0),
+      startUpload: () => this.storyState({ libraryOpen: false, upload: { file: null, licence: 'own', credit: '', sourceUrl: '', rights: false, busy: false, error: null } }),
+      setUpload: (patch) => this.storyState((x) => ({ upload: { ...x.upload, ...patch, error: null } })),
+      cancelUpload: () => this.storyState({ upload: null }),
+      submitUpload: () => this.uploadStoryImage(),
+      regenerate: () => this.storyAction('regenerate', (id, revision) => this.api.regenerateStoryScript(id, { revision, shorten: false })),
+      shorten: () => this.storyAction('shorten', (id, revision) => this.api.regenerateStoryScript(id, { revision, shorten: true })),
+      render: () => this.renderStoryShort(),
       publish: (render) => this.openPublish({ ...render, storyId: cur.id }),
       remove: () => this.deleteStory(),
       costLine: costLine(cur.usage),
@@ -913,8 +1550,7 @@ class Component extends DCLogic {
     const unlimitedUsage = usage.limitMinutes === null;
     const remaining = usage.remainingMinutes;
     const srcMin = src ? Math.ceil(src.durationSec / 60) : 0;
-    const urlImportOn = !!(me && me.features.youtubeImport);
-    const canStart = !np.busy && !np.probing && (np.tab === 'upload' ? !!src : urlImportOn && !!np.url.trim() && np.rights);
+    const canStart = !np.busy && !np.probing && np.tab === 'upload' && !!src;
     const tabBtn = (id, label) => ({ label, pressed: String(np.tab === id), bg: np.tab === id ? 'var(--color-accent)' : 'transparent', fg: np.tab === id ? 'var(--color-bg)' : 'var(--color-text)', pick: () => { this.setNp({ tab: id, error: null, code: null }); if (id === 'story') this.loadStoryOptions(); } });
 
     // processing
@@ -974,7 +1610,7 @@ class Component extends DCLogic {
       isRendering: s.renderingId === c.id, canRender: !!s.selected[c.id],
       renderLabel: s.renderingId === c.id ? 'Rendering MP4…' : 'Render Short (1080p)',
       border: s.selected[c.id] ? 'var(--color-accent)' : 'var(--color-divider)',
-      preview: () => { this.setState({ previewId: c.id, route: 'editor', renderError: null }); if (s.captions.clipId !== c.id) this.loadCaptions(c.id); }, select: () => selectClip(c.id),
+      preview: () => { this.setState({ previewId: c.id, route: 'editor', renderError: null, burnDisclosure: false, campaignCheck: null }); if (s.captions.clipId !== c.id) this.loadCaptions(c.id); this.checkClipBeforeRender(c.id, false); }, select: () => selectClip(c.id),
       render: () => this.renderClip(c.id),
     }));
     const renderedClips = s.renderedClips.map((r) => ({
@@ -1006,10 +1642,26 @@ class Component extends DCLogic {
       })) : [],
       retry: () => pc && this.loadCaptions(pc.id),
     };
+    const tm = s.timing;
+    const live = pc ? this.clipTiming(pc.id) : null;
+    const timing = pc ? {
+      start: live.start, end: live.end, startLabel: fmtTenth(live.start), endLabel: fmtTenth(live.end),
+      lengthLabel: (Math.round((live.end - live.start) * 10) / 10).toFixed(1) + 's',
+      adjusted: pc.aiStart != null,
+      aiLabel: pc.aiStart != null ? 'AI suggested ' + fmtTenth(pc.aiStart) + ' – ' + fmtTenth(pc.aiEnd) + ' (' + (Math.round((pc.aiEnd - pc.aiStart) * 10) / 10).toFixed(1) + 's)' : '',
+      saving: tm.clipId === pc.id && (tm.saving || !!tm.draft), error: tm.clipId === pc.id ? tm.error : null,
+      confirm: tm.clipId === pc.id && !!tm.confirm, seek: tm.clipId === pc.id ? tm.seek : null,
+      disabled: !!s.renderingId,
+      nudge: (edge, delta) => this.nudgeClip(pc.id, edge, delta),
+      set: (edge, value) => this.setClipEdge(pc.id, edge, value),
+      reset: () => this.resetClipTiming(pc.id),
+      confirmReplace: () => this.confirmClipTiming(), cancelReplace: () => this.cancelClipTiming(),
+    } : null;
     const pv = pc ? {
-      id: pc.id, start: pc.start, end: pc.end, rank: pc.rank, hook: pc.hook, reason: pc.reason, range: fmt(pc.start) + ' – ' + fmt(pc.end), duration: fmt(pc.duration),
-      hasVideo: !!projectPreviewUrl, noVideo: !projectPreviewUrl,
-      videoUrl: projectPreviewUrl ? projectPreviewUrl + '#t=' + pc.start + ',' + pc.end : '',
+      id: pc.id, start: live.start, end: live.end, rank: pc.rank, hook: pc.hook, reason: pc.reason, range: fmt(live.start) + ' – ' + fmt(live.end), duration: fmt(live.end - live.start),
+      hasVideo: !!projectPreviewUrl, noVideo: !projectPreviewUrl, timing,
+      // The URL stays the same while the creator trims, so the player seeks instead of reloading.
+      videoUrl: projectPreviewUrl ? projectPreviewUrl + '#t=' + (pc.aiStart ?? pc.start) : '',
       framing: 'stable center', caption: excerpt.split(' ').slice(0, 3).join(' '),
       excerpt: excerpt || 'Loading transcript…', selectLabel: s.selected[pc.id] ? 'Unselect' : 'Select this clip',
       select: () => { selectClip(pc.id); this.setState({ previewId: null }); },
@@ -1055,9 +1707,8 @@ class Component extends DCLogic {
       activeJobName: activeProj ? activeProj.name : '', activeJobStage: activeProj ? (STATUS_LABEL[activeProj.status] || '') + '…' : '',
       openActive: () => activeProj && this.openProject(activeProj),
       // new project
-      // The URL option is always shown; when the server has import off it explains why.
-      tabs: [tabBtn('upload', 'Upload video'), tabBtn('url', 'YouTube URL'), tabBtn('story', 'Story')],
-      isUploadTab: np.tab === 'upload', isUrlTab: np.tab === 'url', isStoryTab: np.tab === 'story', urlImportOff: !urlImportOn,
+      tabs: [tabBtn('upload', 'Upload video'), tabBtn('story', 'Story')],
+      isUploadTab: np.tab === 'upload', isStoryTab: np.tab === 'story',
       noSource: !src && !np.probing, probing: np.probing, hasSource: !!src,
       srcName: src ? src.title : '', srcFile: src ? src.fileName : '',
       srcSpecs: src ? [
@@ -1069,7 +1720,6 @@ class Component extends DCLogic {
       allowanceText: src ? (unlimitedUsage ? 'Unlimited monthly processing.' : 'Uses ' + srcMin + ' of your ' + remaining + ' remaining processing minutes this month.') : '',
       clearSource: () => { if (this.state.pendingPreviewUrl && typeof URL !== 'undefined') URL.revokeObjectURL(this.state.pendingPreviewUrl); this.setState({ pendingPreviewUrl: null, pendingFile: null }); this.setNp({ source: null, error: null, code: null }); },
       onFile: (e) => this.onFile(e),
-      npUrl: np.url, onUrl: (e) => this.setNp({ url: e.target.value }), npRights: np.rights, onRights: (e) => this.setNp({ rights: e.target.checked }),
       npError: np.error, npErrorCode: np.code,
       goals: GOALS.map((g) => ({ ...g, checked: String(np.goal === g.id), ring: np.goal === g.id ? 4 : 0, bg: np.goal === g.id ? 'var(--color-accent-100)' : 'transparent', pick: () => this.setNp({ goal: g.id }) })),
       npInstruction: np.instruction, instrCount: np.instruction.length, onInstruction: (e) => this.setNp({ instruction: e.target.value }),
@@ -1103,12 +1753,47 @@ class Component extends DCLogic {
       testSummary: tr.length ? (tr.length - failed) + ' passed · ' + failed + ' failed · ' + tr.length + ' of ' + total + ' run' : total + ' tests against the mock backend and HTTP client. Each test builds its own isolated backend with a fake clock.',
       toast: s.toast,
     };
-    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
+    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', factory: 'Clip Factory', review: 'Review', schedule: 'Schedule', report: 'Report', ops: 'Ops', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
     Object.assign(values, {
-      publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
+      publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), selectPublishAccount: (p,id) => this.selectPublishAccount(p,id), publishAccountId: p => this.publishAccount(p)?.id, generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
       story: this.storyView(),
-      publishBack: () => (s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
-      social: s.social, loadSocialAccounts: () => this.loadSocialAccounts(), connectSocial: platform => this.connectSocial(platform), disconnectSocial: platform => this.disconnectSocial(platform),
+      publishBack: () => (s.result?.fromAutopost ? this.go('autopost') : s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
+      ops: s.ops, loadOps: () => this.loadOps(), setOpsCap: (key, value) => this.opsState({ [key]: value }), saveCaps: () => this.saveCaps(), resumeRenders: () => this.resumeRenders(),
+      report: s.report, loadReport: () => this.loadReport(), setReportDays: days => { this.reportState({ days: Number(days) }); setTimeout(() => this.loadReport(), 0); },
+      setTimerCampaign: id => this.reportState({ timerCampaign: id }), startTimer: () => this.startTimer(), stopTimer: () => this.stopTimer(),
+      setViews: (id, value) => this.reportState(x => ({ views: { ...x.views, [id]: value } })), saveViews: id => this.saveViews(id),
+      setThreshold: value => this.reportState({ threshold: value }), saveThreshold: () => this.saveThreshold(),
+      schedule: s.schedule, loadSchedule: () => this.loadSchedule(), saveLimits: a => this.saveLimits(a), planSchedule: () => this.planSchedule(),
+      editLimits: (key, patch) => this.scheduleState(x => ({ limitsDirty: true, limits: { ...x.limits, [key]: { ...x.limits[key], ...patch } } })),
+      setHorizon: days => this.scheduleState({ horizonDays: days }), openBundle: id => this.openBundle(id), closeBundle: () => this.scheduleState({ bundle: null }),
+      setLiveUrl: (id, url) => this.scheduleState(x => ({ liveUrls: { ...x.liveUrls, [id]: url } })), logLive: id => this.logLive(id), cancelSlot: id => this.cancelSlot(id),
+      markSubmission: (id, status, extra) => this.markSubmission(id, status, extra), copyText: text => this.copy(text),
+      editBudget: (id, patch) => this.scheduleState(x => ({ budgets: { ...x.budgets, [id]: { ...x.budgets[id], ...patch } } })), saveBudget: id => this.saveBudget(id),
+      review: s.review, reviewKey: key => this.reviewKey(key), reviewMove: step => this.reviewMove(step), reviewApprove: () => this.reviewApprove(),
+      reviewReject: reason => this.reviewReject(reason), reviewStartReject: () => this.reviewState({ mode: 'reject' }), reviewStartEdit: () => this.reviewStartEdit(),
+      reviewSaveEdit: () => this.reviewSaveEdit(), reviewCancel: () => this.reviewState({ mode: null }), reviewEditField: patch => this.reviewState(x => ({ edit: { ...x.edit, ...patch } })),
+      reviewNextVariant: () => this.reviewState(x => ({ variantIndex: x.variantIndex + 1 })), reviewPickVariant: i => this.reviewState({ variantIndex: i }), reviewToggleMute: () => this.reviewState(x => ({ muted: !x.muted })),
+      reviewFilter: id => { this.reviewState({ campaignId: id, items: [], index: 0 }); setTimeout(() => this.loadReview(), 0); },
+      reviewVideo: url => url && this.mediaUrl(url),
+      factory: s.factory, loadFactory: () => this.loadFactory(), editFactoryFolder: patch => this.factoryState(f => ({ folder: { ...f.folder, ...patch } })),
+      addWatchFolder: () => this.addWatchFolder(), removeWatchFolder: id => this.removeWatchFolder(id), scanFactory: () => this.scanFactory(),
+      openMoments: id => this.openMoments(id), approveMoment: id => this.approveMoment(id), closeMoments: () => this.factoryState({ projectId: null, moments: [] }),
+      filterFactory: id => { this.factoryState({ campaignId: id }); setTimeout(() => this.loadFactory(), 0); },
+      campaignProjects: s.projects.filter(p => p.sourceType === 'upload' && p.status !== 'deleted').map(p => ({ id: p.id, name: p.name })),
+      campaigns: s.campaigns, loadCampaigns: () => this.loadCampaigns(), newCampaign: () => this.newCampaign(), editCampaign: c => this.editCampaign(c),
+      editCampaignForm: patch => this.editCampaignForm(patch), setCampaignBrief: brief => this.campaignState({ brief }), extractBrief: () => this.extractBrief(), saveCampaign: () => this.saveCampaign(),
+      deleteCampaign: id => this.deleteCampaign(id), openCampaign: id => this.openCampaign(id), addCampaignSource: id => this.addCampaignSource(id), removeCampaignSource: id => this.removeCampaignSource(id),
+      setCheckInput: (id, patch) => this.setCheckInput(id, patch), checkRender: id => this.checkRender(id), addCampaignAccount: body => this.addCampaignAccount(body), removeCampaignAccount: id => this.removeCampaignAccount(id),
+      exportForManualPost: id => this.exportForManualPost(id), recordManualPost: id => this.recordManualPost(id),
+      editorCampaign: this.campaignForProject(s.projectId), burnDisclosure: s.burnDisclosure, setBurnDisclosure: on => this.setBurnDisclosure(on), campaignCheck: s.campaignCheck,
+      checkClipBeforeRender: () => this.checkClipBeforeRender(s.previewId),
+      autopost: s.autopost, loadAutopost: () => this.loadAutopost(), editAutopost: patch => this.editAutopost(patch), saveAutopostSettings: () => this.saveAutopostSettings(),
+      selectAutopost: (id, on) => this.setState(t => ({ autopost: { ...t.autopost, selected: { ...t.autopost.selected, [id]: on } } })),
+      selectAllAutopost: on => this.setState(t => ({ autopost: { ...t.autopost, selected: on ? Object.fromEntries((t.autopost.data?.candidates || []).map(c => [c.render_id, true])) : {} } })),
+      approveAutopost: on => this.setState(t => ({ autopost: { ...t.autopost, approved: on } })), queueAutopost: () => this.queueAutopost(),
+      removeAutopost: item => this.removeAutopost(item), retryAutopost: item => this.retryAutopost(item),
+      editAutopostCopy: item => this.openPublish({ id: item.render_id, url: item.url ? this.mediaUrl(item.url) : null, fromAutopost: true }), mediaUrl: url => url && this.mediaUrl(url),
+      social: s.social, loadSocialAccounts: () => this.loadSocialAccounts(), connectSocial: platform => this.connectSocial(platform), disconnectSocial: (platform, accountId) => this.disconnectSocial(platform, accountId), labelSocial: (p, id, label) => this.labelSocial(p, id, label),
       bootError: s.bootError, restoreSession: () => this.restoreSession(), showLogin: () => this.resetSession(),
       route: s.route, pageLabel: labels[s.route], theme: s.theme, email: me?.user.email || '',
       initials: (me?.user.displayName || '').split(' ').map(part => part[0]).slice(0, 2).join(''),
@@ -1124,7 +1809,7 @@ class Component extends DCLogic {
       sourceExpired: !!project.sourceExpired, result: s.result,
       openResult: result => this.openResult({ ...result, hook: result.hook || cr?.clips.find(c => c.id === result.clipId)?.hook }),
       copy: text => this.copy(text), usageLoading: s.usageLoading, usageError: s.usageError,
-      loadUsage: () => this.loadUsage(), usageEntries: s.usageEntries.map(entry => ({
+      loadUsage: () => this.loadUsage(), usageAi: s.usageAi, usageEntries: s.usageEntries.map(entry => ({
         title: s.projects.find(p => p.id === entry.projectId)?.name || 'Video processing',
         date: fmtDate(entry.createdAt), minutes: (Math.round(((entry.processedSeconds || 0) + (entry.adjustmentSeconds || 0)) / 60 * 10) / 10) + ' min',
       })),

@@ -107,6 +107,20 @@ MOMENTS = [
 ]
 
 
+# Seeded only outside production (SEED_DEMO_DATA); all share the published demo password.
+DEMO_USERS = [
+    ("maya@example.com", "Maya Ortiz", "creator", True, True),
+    ("jon@example.com", "Jon Park", "creator", True, True),
+    ("ops@example.com", "Beta Ops", "operator", True, True),
+    ("sam@example.com", "Sam Lee", "creator", False, True),
+    ("disabled@example.com", "Disabled Creator", "creator", True, False),
+]
+DEMO_EMAILS = tuple(user[0] for user in DEMO_USERS)
+
+
+REGENERATE_PER_MINUTE = 3  # "Regenerate moments" requests per creator per minute
+
+
 class Store:
     def __init__(
         self,
@@ -270,7 +284,7 @@ class Store:
             },
             # Browsers echo this in X-CSRF-Token on unsafe cookie-authenticated requests.
             "csrfToken": auth_session.csrfToken if auth_session else None,
-            "features": {"youtubeImport": self.settings.youtube_import},
+            "features": {},
             "usage": self.usage(user),
             "activeJob": {
                 "id": job.id,
@@ -608,6 +622,12 @@ class Store:
             stages, params = ["analyzing"], payload
         if self.active_job(user.id):
             raise ApiError("ACTIVE_JOB_EXISTS", "Another processing job is active.", 409)
+        if action == "analysis":  # regenerating moments: a paid model call on demand
+            from .ai_usage import charge_action
+            from .social.accounts import rate_limit
+
+            rate_limit(self.db, user.id, "regenerate_moments", self.now(), REGENERATE_PER_MINUTE)
+            charge_action(self.db, self.settings, user.id, "regenerate_moments", self.now())
         previous = self.project_job(p.id)
         job = JobRecord(
             id=oid("job"),
@@ -696,8 +716,12 @@ class Store:
                 self.release_job(job)
         # Deleting a project also cancels queued social work and removes private drafts.
         # Published external posts are deliberately not deleted remotely.
-        from .social.db_models import PublishBatch, PublishJob
+        from .social.db_models import AutopostItem, PublishBatch, PublishJob
 
+        self.db.execute(delete(AutopostItem).where(AutopostItem.project_id == p.id))
+        from .campaigns.db_models import CampaignSourceRecord
+
+        self.db.execute(delete(CampaignSourceRecord).where(CampaignSourceRecord.project_id == p.id))
         batch_ids = select(PublishBatch.id).where(PublishBatch.project_id == p.id)
         self.db.execute(
             update(PublishJob)
@@ -745,13 +769,7 @@ class Store:
     def seed(self):
         from .auth import hash_password
 
-        for email, name, role, invited, active in [
-            ("maya@example.com", "Maya Ortiz", "creator", True, True),
-            ("jon@example.com", "Jon Park", "creator", True, True),
-            ("ops@example.com", "Beta Ops", "operator", True, True),
-            ("sam@example.com", "Sam Lee", "creator", False, True),
-            ("disabled@example.com", "Disabled Creator", "creator", True, False),
-        ]:
+        for email, name, role, invited, active in DEMO_USERS:
             user = UserRecord(
                 id=oid("usr"),
                 email=email,

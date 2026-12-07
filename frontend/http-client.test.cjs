@@ -4,11 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const vm = require('node:vm');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const S = require('./services.js');
 
 const response = (data, status = 200) => ({ ok: status < 400, status, text: async () => JSON.stringify(data) });
-const session = { user: { displayName: 'Maya', email: 'maya@example.com' }, usage: { usedMinutes: 19, limitMinutes: 60, remainingMinutes: 41 }, features: { youtubeImport: false }, activeJob: null };
+const session = { user: { displayName: 'Maya', email: 'maya@example.com' }, usage: { usedMinutes: 19, limitMinutes: 60, remainingMinutes: 41 }, features: {}, activeJob: null };
 
 function memoryStorage() {
   const items = new Map();
@@ -283,15 +283,9 @@ test('page uses the HTTP client, password form state and server feature flags', 
   await page.signIn({ preventDefault() {} });
   assert.equal(page.state.route, 'dashboard');
   assert.equal(page.state.loginPassword, '');
-  // The URL tab is always visible; with import off it cannot start a project.
-  assert.equal(page.renderVals().tabs.length, 3);  // upload, URL, story
-  page.setNp({ tab: 'url', url: 'https://youtu.be/abcdefghijk', rights: true });
-  assert.equal(page.renderVals().urlImportOff, true);
-  assert.equal(page.renderVals().cannotStart, true);
-  page.setState({ me: { ...session, features: { youtubeImport: true } } });
-  assert.equal(page.renderVals().tabs.length, 3);  // upload, URL, story
-  assert.equal(page.renderVals().cannotStart, false);
-  page.setNp({ tab: 'upload', url: '', rights: false });
+  // Sources are uploaded files only: no URL import tab.
+  assert.equal(page.renderVals().tabs.length, 2);  // upload, story
+  assert.equal(page.renderVals().cannotStart, true);  // nothing chosen yet
   page.setState({ projects: [{ id: 'private' }], transcript: { segments: [] } });
   options[0].onCall({ method: 'getTranscript', ok: false, code: 'UNAUTHENTICATED' });
   assert.equal(page.state.route, 'login');
@@ -322,7 +316,11 @@ test('clip preview uses the selected local video and seeks to the suggested clip
   assert.equal(clip.hasVideo, true);
   assert.equal(clip.videoUrl, 'blob:source-video#t=12,32');
   page.setState({ previewId: 'clip-1' });
-  assert.equal(page.renderVals().pv.videoUrl, 'blob:source-video#t=12,32');
+  // The editor's link keeps only the start, so trimming seeks instead of reloading.
+  const pv = page.renderVals().pv;
+  assert.equal(pv.videoUrl, 'blob:source-video#t=12');
+  assert.equal(pv.start, 12);
+  assert.equal(pv.end, 32);
 });
 
 test('page and HTTP client work with a live isolated FastAPI backend', { timeout: 20000 }, async t => {
@@ -331,7 +329,7 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   assert.ok(fs.existsSync(python), 'Run make install before running frontend integration tests.');
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'shorts-http-test-'));
   const databaseUrl = 'sqlite+pysqlite:///' + path.join(dataDirectory, 'test.db');
-  const server = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '0'], { cwd: backend, env: { ...process.env, DATABASE_URL: databaseUrl, SEED_DEMO_DATA: 'true', MEDIA_DIR: path.join(dataDirectory, 'media'), STORY_MODEL: 'demo', STORY_TTS_PROVIDER: 'demo' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  const server = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '0'], { cwd: backend, env: { ...process.env, APP_ENV: 'test', DATABASE_URL: databaseUrl, SEED_DEMO_DATA: 'true', ALLOW_PASSWORD_LOGIN: 'true', MEDIA_DIR: path.join(dataDirectory, 'media'), STORY_MODEL: 'demo', STORY_TTS_PROVIDER: 'demo' }, stdio: ['ignore', 'ignore', 'pipe'] });
   t.after(async () => {
     if (server.exitCode === null) {
       const exited = new Promise(resolve => server.once('exit', resolve));
@@ -386,10 +384,14 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   await page.loadTranscript(ready.id);
   assert.ok(page.state.clipsRes.clips.length > 0);
   assert.ok(page.state.transcript.segments.length > 0);
-  assert.equal(page.renderVals().tabs.length, 3);  // upload, URL, story
-  assert.equal(page.renderVals().urlImportOff, true);  // the isolated backend has import off
-  page.setState({ pendingFile: new Blob([new Uint8Array(12)], { type: 'video/mp4' }) });
-  page.setNp({ source: { fileName: 'demo.mp4', title: 'HTTP integration demo', mimeType: 'video/mp4', sizeBytes: 12, durationSec: 300, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: true } });
+  assert.equal(page.renderVals().tabs.length, 2);  // upload, story
+  // The server measures uploads with ffprobe/ffmpeg, so send a real (tiny) 31-second video.
+  const clipPath = path.join(dataDirectory, 'demo.mp4');
+  const made = spawnSync(python, ['-c', 'import imageio_ffmpeg, subprocess, sys; subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=5:duration=31", "-f", "lavfi", "-i", "sine=duration=31", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", sys.argv[1]], check=True)', clipPath], { cwd: backend });
+  assert.equal(made.status, 0, String(made.stderr));
+  const clip = fs.readFileSync(clipPath);
+  page.setState({ pendingFile: new Blob([clip], { type: 'video/mp4' }) });
+  page.setNp({ source: { fileName: 'demo.mp4', title: 'HTTP integration demo', mimeType: 'video/mp4', sizeBytes: clip.length, durationSec: 31, width: 160, height: 120, fps: 5, hasVideo: true, hasAudio: true } });
   await page.start();
   assert.equal(page.state.route, 'processing');
   assert.equal(page.state.uploading, false);
@@ -399,6 +401,8 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   const mediaResponse = await fetch(new URL(playback.url, baseUrl), { headers: { Range: 'bytes=0-4' } });
   assert.equal(mediaResponse.status, 206);
   assert.equal((await mediaResponse.arrayBuffer()).byteLength, 5);
+  const measured = (await page.api.getProject(page.state.projectId)).durationSec;
+  assert.ok(measured > 30 && measured < 32, 'the server recorded the measured duration: ' + measured);
   await page.cancel();
   assert.equal(page.state.status.status, 'canceled');
   // Story Mode against the real API (offline demo script writer and voice).
@@ -411,13 +415,19 @@ test('page and HTTP client work with a live isolated FastAPI backend', { timeout
   const written = page.state.story.current;
   assert.equal(written.status, 'draft');
   assert.ok(written.script.scenes.length >= 3 && written.warnings.length === 0);
-  page.renderVals().story.editScene(0, 'narration', written.script.scenes[0].narration + ' It was cold.');
-  await page.renderVals().story.saveScript();
+  const first = written.script.scenes[0];
+  page.renderVals().story.editScene(first.id, 'narration', first.narration + ' It was cold.', 5000);
+  await page.flushStoryEdits();
   assert.equal(page.state.story.current.scriptSource, 'edited');
-  assert.equal(page.state.story.dirty, false);
-  assert.equal(page.state.story.voiceChoice.provider, 'demo');
-  await page.renderVals().story.generateVoice();
-  assert.equal(page.state.story.current.status, 'voicing');  // the worker would pick it up
+  assert.equal(page.state.story.current.script.scenes[0].narration, first.narration + ' It was cold.');
+  assert.equal(page.state.story.saveError, null);
+  assert.ok(page.renderVals().story.voices.some(p => p.id === 'demo-low' && p.available));
+  page.renderVals().story.editVideo('voicePreset', 'demo-low');
+  await page.flushStoryEdits();
+  assert.equal(page.state.story.current.defaults.voicePreset, 'demo-low');
+  await page.renderVals().story.preview(first.id);
+  assert.equal(page.state.story.current.status, 'previewing');  // the worker would pick it up
+  assert.equal(page.state.story.current.scenes[0].preview.state, 'queued')
   page.go('stories');
   await page.loadStories();
   assert.deepEqual(page.state.story.list.map(s => s.id), [written.id]);
@@ -469,13 +479,12 @@ test('render failure keeps the editing workspace and offers a readable error', a
   assert.equal(page.state.renderingId, null);
 });
 
-test('URL creation requires rights confirmation, and upload probing prevents submission', t => {
+test('a chosen upload can start, and upload probing prevents submission', t => {
   const page = component(S);
   t.after(() => page.componentWillUnmount());
-  page.setState({ me: { ...session, features: { youtubeImport: true } } });
-  page.setNp({ tab: 'url', url: 'https://youtube.com/watch?v=example' });
+  page.setState({ me: session });
   assert.equal(page.renderVals().cannotStart, true);
-  page.setNp({ rights: true });
+  page.setNp({ source: { fileName: 'demo.mp4', title: 'Demo', mimeType: 'video/mp4', sizeBytes: 12, durationSec: 300, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: true } });
   assert.equal(page.renderVals().cannotStart, false);
   page.setNp({ probing: true });
   assert.equal(page.renderVals().cannotStart, true);
@@ -490,6 +499,287 @@ test('signing out removes rendered media and usage from the redesigned workspace
   assert.equal(page.state.result, null);
   assert.equal(page.state.usageEntries.length, 0);
   assert.equal(page.state.renderError, null);
+});
+
+test('campaign briefs become an editable draft that is saved only on Save campaign', async t => {
+  const calls = [];
+  const saved = { id: 'cmp_1', name: 'Acme', platform: 'vyro', sources: [], status: 'draft', allowed_platforms: ['tiktok'], required_text: [], required_hashtags: ['#acme'], required_mentions: [], required_links: [], disclosure_placement: 'none', disclosure_seconds: 3, repost_limit: 1 };
+  const api = {
+    me: async () => session, listProjects: async () => [],
+    listCampaigns: async () => calls.some(c => c[0] === 'create') ? [saved] : [],
+    extractCampaignBrief: async (body) => { calls.push(['extract', body]); return { draft: { ...saved, cpm: 2.5, id: undefined, sources: undefined }, found: ['name', 'cpm'], missing: ['url'], notes: ['Check the cap.'] }; },
+    createCampaign: async (body) => { calls.push(['create', body]); return saved; },
+    getProjectDownloads: async () => [],
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.newCampaign();
+  assert.equal(page.state.route, 'campaignEdit');
+  page.campaignState({ brief: 'Acme campaign: $2.50 CPM, TikTok only, #acme required in every caption.' });
+  await page.extractBrief();
+  assert.deepEqual(calls.map(c => c[0]), ['extract']);  // drafting never saves
+  assert.equal(page.state.campaigns.form.cpm, 2.5);
+  assert.equal(page.state.campaigns.extraction.found.join(','), 'name,cpm');
+  page.editCampaignForm({ cpm: '3' });  // the creator corrects a drafted value
+  await page.saveCampaign();
+  const body = calls.find(c => c[0] === 'create')[1];
+  assert.equal(body.cpm, 3);
+  assert.equal(body.brief, 'Acme campaign: $2.50 CPM, TikTok only, #acme required in every caption.');
+  assert.equal('sources' in body || 'id' in body, false);
+  assert.equal(page.state.route, 'campaign');
+  assert.equal(page.state.campaigns.currentId, 'cmp_1');
+});
+
+test('campaign footage renders with the disclosure flag and is checked before posting', async t => {
+  const renders = [], checks = [];
+  const campaign = { id: 'cmp_1', name: 'Acme', sources: ['prj_1'], accounts: [{ id: 'cacct_1', platform: 'tiktok', handle: '@me', api: false }], disclosure_placement: 'on_screen', disclosure_text: '#ad', disclosure_seconds: 3 };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [campaign], getProjectDownloads: async () => [],
+    listCampaignPosts: async () => [], listSocialAccounts: async () => socialAccounts,
+    renderClip: async (id, body) => { renders.push(body); throw new S.ApiError('COMPLIANCE_FAILED', 'Breaks the brief', 422); },
+    checkCampaignClip: async (id, body) => { checks.push(body); return { ok: true, campaignId: id, stage: body.renderId ? 'post' : 'render', rules: [] }; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  await page.loadCampaigns();
+  page.setState({ projectId: 'prj_1', previewId: 'clp_1', clipsRes: { clips: [{ id: 'clp_1', hook: 'Hook' }] } });
+  assert.equal(page.renderVals().appProps.v.editorCampaign.id, 'cmp_1');
+  page.setBurnDisclosure(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(JSON.stringify(checks[0]), JSON.stringify({ projectId: 'prj_1', clipId: 'clp_1', burnDisclosure: true }));
+  await page.renderClip('clp_1');
+  assert.equal(renders[0].burnDisclosure, true);
+  assert.equal(page.state.renderError, 'Breaks the brief');
+  page.setState({ projectId: 'prj_other' });  // not campaign footage: no flag is sent
+  await page.renderClip('clp_1');
+  assert.equal('burnDisclosure' in renders[1], false);
+  await page.openCampaign('cmp_1');
+  await page.checkRender('rnd_1');
+  assert.equal(page.state.campaigns.error, 'Choose the account that will post this clip.');
+  page.setCheckInput('rnd_1', { accountId: 'cacct_1', caption: 'Watch #ad' });
+  await page.checkRender('rnd_1');
+  assert.equal(JSON.stringify(checks[1]), JSON.stringify({ renderId: 'rnd_1', platform: 'tiktok', caption: 'Watch #ad', campaignAccountId: 'cacct_1' }));
+  assert.equal(page.state.campaigns.checks.rnd_1.stage, 'post');
+});
+
+test('manual posting exports a caption, then logs the live link', async t => {
+  const calls = [];
+  const campaign = { id: 'cmp_1', name: 'Acme', sources: [], accounts: [{ id: 'cacct_1', platform: 'tiktok', handle: '@me', api: false }] };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [campaign], getProjectDownloads: async () => [],
+    listSocialAccounts: async () => socialAccounts,
+    listCampaignPosts: async () => calls.some(c => c[0] === 'post') ? [{ id: 'cpost_1', live_url: 'https://www.tiktok.com/@me/video/1' }] : [],
+    exportCampaignClip: async (id, body) => { calls.push(['export', body]); return { filename: 'clip.mp4', downloadUrl: '/v1/rendered/rnd_1?download=true', caption: '#ad Watch this #acme', check: { ok: true, campaignId: id, stage: 'post', rules: [] } }; },
+    recordCampaignPost: async (id, body) => { calls.push(['post', body]); return { id: 'cpost_1' }; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  await page.loadCampaigns();
+  await page.openCampaign('cmp_1');
+  page.setCheckInput('rnd_1', { accountId: 'cacct_1' });
+  await page.exportForManualPost('rnd_1');
+  assert.equal(page.state.campaigns.inputs.rnd_1.caption, '#ad Watch this #acme');  // ready to copy
+  assert.ok(page.state.campaigns.exports.rnd_1.downloadUrl.startsWith('http'));
+  page.setCheckInput('rnd_1', { liveUrl: '  https://www.tiktok.com/@me/video/1 ' });
+  await page.recordManualPost('rnd_1');
+  assert.equal(JSON.stringify(calls[1][1]), JSON.stringify({ renderId: 'rnd_1', campaignAccountId: 'cacct_1', caption: '#ad Watch this #acme', liveUrl: 'https://www.tiktok.com/@me/video/1' }));
+  assert.equal(page.state.campaigns.posts.length, 1);
+  assert.equal(page.state.campaigns.inputs.rnd_1.liveUrl, '');
+});
+
+test('publishing uses the chosen account when a platform has several', async t => {
+  const calls = [];
+  const two = { ...socialAccounts, accounts: [...socialAccounts.accounts, { id: 'acct-tiktok-2', platform: 'tiktok', account_name: 'Backup', status: 'connected' }] };
+  const page = await publishingPage(t, { listSocialAccounts: async () => two, publishRender: async (id, body) => { calls.push(body); throw new S.ApiError('NETWORK_ERROR'); } });
+  assert.equal(page.publishAccount('tiktok').id, 'acct-tiktok');  // the first by default
+  page.selectPublishAccount('tiktok', 'acct-tiktok-2');
+  page.selectPublishPlatform('tiktok', true);
+  page.editPublishSetting('tiktok', 'privacy', 'SELF_ONLY'); page.editPublishSetting('tiktok', 'consent', true);
+  await page.publishEverywhere();
+  assert.equal(calls[0].targets[0].social_account_id, 'acct-tiktok-2');
+});
+
+test('clip factory: folders, scanning, moments and approval go through the API', async t => {
+  const calls = [];
+  const overview = { folders: [], sources: [{ id: 'src_1', campaign_id: 'cmp_1', name: 'ep.mp4', status: 'imported', error: null, project_id: 'prj_1', project_status: 'ready', moments: 3, created_at: 1 }], stages: { sources_ready: 1 }, cost_today_usd: 0.01, watch_root: '/Users/me/ClipFactory' };
+  const moments = [{ id: 'mom_1', rank: 1, score: 8.2, hook: 'Best', hooks: ['Best'], scores: { hook: 9 }, reason: 'Great.', tier: 'escalated', status: 'candidate', start: 0, end: 12, variants: [] }];
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [{ id: 'cmp_1', name: 'Acme', sources: [], accounts: [] }],
+    getFactory: async (body, opts) => { calls.push(['get', opts.query]); return overview; },
+    addWatchFolder: async (body) => { calls.push(['add', body]); return { ...overview, folders: [{ id: 'wf_1', campaign_id: 'cmp_1', kind: 'local', path: '/Users/me/ClipFactory/acme' }] }; },
+    scanWatchFolders: async () => { calls.push(['scan']); return overview; },
+    listMoments: async (id) => { calls.push(['moments', id]); return moments; },
+    approveMoment: async (id) => { calls.push(['approve', id]); return [{ ...moments[0], status: 'approved', variants: [{ id: 'var_1' }] }]; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.go('factory');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.state.factory.data.watch_root, '/Users/me/ClipFactory');
+  page.factoryState(f => ({ folder: { ...f.folder, campaignId: 'cmp_1', path: ' acme ' } }));
+  await page.addWatchFolder();
+  assert.equal(JSON.stringify(calls.find(c => c[0] === 'add')[1]), JSON.stringify({ campaignId: 'cmp_1', kind: 'local', path: 'acme' }));
+  assert.equal(page.state.factory.folder.path, '');
+  await page.scanFactory();
+  await page.openMoments('prj_1');
+  assert.equal(page.state.factory.moments[0].hook, 'Best');
+  await page.approveMoment('mom_1');
+  assert.equal(page.state.factory.moments[0].status, 'approved');
+  assert.deepEqual(calls.map(c => c[0]).filter(c => c !== 'get'), ['add', 'scan', 'moments', 'approve']);
+});
+
+test('review queue: keyboard approve, reject with a numbered reason, back, edit', async t => {
+  const calls = [];
+  const card = (id, score) => ({ moment_id: id, campaign_id: 'cmp_1', campaign_name: 'Acme', project_id: 'prj', hook: 'Hook ' + id, score, scores: { hook: 8 }, reason: 'Good.', review_status: null, chosen_variant_id: null,
+    variants: [1, 2].map(n => ({ id: id + '_v' + n, number: n, hook_text: 'Line ' + n, caption_preset: 'clean-bold', duration: 15, url: '/v1/rendered/r_' + id + n })) });
+  const stats = { decided_today: 0, approved_today: 0, rejected_today: 0, median_seconds_per_clip: null };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [],
+    getReviewQueue: async () => ({ items: [card('m1', 9), card('m2', 8), card('m3', 7)], remaining: 3, reasons: { weak_hook: 'Weak hook', unclear: 'Unclear' }, presets: ['clean-bold', 'creator-pop'], stats }),
+    decideMoment: async (id, body) => { calls.push(['decide', id, body]); return { moment_id: id, review_status: body.decision === 'approve' ? 'accepted' : 'rejected', stats }; },
+    editVariant: async (id, body) => { calls.push(['edit', id, body]); return { variant_id: id, status: 'queued' }; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  let clock = 1000;
+  page.reviewNow = () => clock;
+  await page.componentDidMount();
+  page.go('review');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.reviewItem().moment_id, 'm1');
+  clock += 4200;
+  assert.equal(page.reviewKey('v'), true);  // second cut
+  assert.equal(page.reviewKey('a'), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(JSON.stringify(calls[0]), JSON.stringify(['decide', 'm1', { decision: 'approve', variantId: 'm1_v2', msOnClip: 4200 }]));
+  assert.equal(page.reviewItem().moment_id, 'm2');
+  page.reviewKey('r');
+  assert.equal(page.state.review.mode, 'reject');
+  page.reviewKey('2');  // the second quick reason
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[1][2].reason, 'unclear');
+  assert.equal(page.reviewItem().moment_id, 'm3');
+  page.reviewKey('k');  // back to m2, still marked rejected
+  assert.equal(page.reviewItem().decided, 'rejected');
+  page.reviewKey('k');  // m1 shows the approved cut
+  assert.equal(page.reviewVariant().id, 'm1_v2');
+  page.reviewKey('e');
+  assert.equal(page.state.review.mode, 'edit');
+  assert.equal(page.reviewKey('a'), false);  // typing in the edit form never triggers shortcuts
+  page.reviewState(x => ({ edit: { ...x.edit, hookText: 'Sharper line' } }));
+  await page.reviewSaveEdit();
+  assert.equal(JSON.stringify(calls[2].slice(0, 2)), JSON.stringify(['edit', 'm1_v2']));
+  assert.equal(calls[2][2].hookText, 'Sharper line');
+  assert.equal('captionPreset' in calls[2][2], false);  // only what changed is sent
+  assert.equal(page.reviewKey('x'), false);
+});
+
+test('schedule: limits are saved explicitly, then planning, manual bundles and submissions', async t => {
+  const calls = [];
+  const account = { account_key: 'handle:tiktok:@me', platform: 'tiktok', label: '@me', social_account_id: null, handle: '@me', campaigns: ['Acme'], limits: null, suggested: { daily_cap: 3, min_spacing_minutes: 180, window_start: '08:00', window_end: '22:00' } };
+  const slot = { id: 'slot_1', campaign_id: 'cmp_1', campaign_name: 'Acme', campaign_url: null, account_label: 'TikTok · @me', platform: 'tiktok', variant_id: 'var_1', render_id: 'rnd_1', slot_at: Date.now() + 3600e3, method: 'manual', caption: '#ad Watch', status: 'scheduled', live_url: null, note: null };
+  const overview = { upcoming: [slot], bundles_due: [slot], ready_to_submit: [], budget_alerts: [], approved_waiting: 1 };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [{ id: 'cmp_1', name: 'Acme', sources: [], accounts: [] }],
+    getSchedule: async () => overview, listPostingAccounts: async () => [account], getDigest: async () => ({ day: 'today', text: 'Clip Factory digest', bundles_due: [], ready_to_submit: [], budget_alerts: [] }),
+    savePostingLimits: async (body) => { calls.push(['limits', body]); return [{ ...account, limits: { daily_cap: body.dailyCap } }]; },
+    planSchedule: async (body) => { calls.push(['plan', body]); return { scheduled: [slot], skipped: [{ variant_id: 'var_2', hook: 'Other', reason: 'Set posting limits for @x first.' }] }; },
+    getManualBundle: async (id) => ({ slot, downloadUrl: '/v1/rendered/rnd_1?download=true', filename: 'clip.mp4', checklist: ['Post it'] }),
+    logSlotLive: async (id, body) => { calls.push(['live', id, body]); return { ...slot, status: 'posted' }; },
+    updateSubmission: async (id, body) => { calls.push(['submission', id, body]); return {}; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.go('schedule');
+  await new Promise(resolve => setImmediate(resolve));
+  const form = page.state.schedule.limits['handle:tiktok:@me'];
+  assert.equal(form.dailyCap, 3);  // suggested values prefill the form; nothing is saved yet
+  assert.equal(calls.length, 0);
+  page.scheduleState(x => ({ limits: { ...x.limits, 'handle:tiktok:@me': { ...form, dailyCap: '2' } } }));
+  await page.saveLimits(account);
+  assert.equal(JSON.stringify(calls[0][1]), JSON.stringify({ platform: 'tiktok', handle: '@me', dailyCap: 2, minSpacingMinutes: 180, windowStart: '08:00', windowEnd: '22:00', timezone: form.timezone }));
+  await page.planSchedule();
+  assert.equal(calls[1][1].horizonDays, 3);
+  assert.equal(page.state.schedule.planResult.skipped[0].reason, 'Set posting limits for @x first.');
+  await page.openBundle('slot_1');
+  assert.ok(page.state.schedule.bundle.downloadUrl.startsWith('http'));
+  page.scheduleState(x => ({ liveUrls: { ...x.liveUrls, slot_1: ' https://www.tiktok.com/@me/video/1 ' } }));
+  await page.logLive('slot_1');
+  assert.equal(JSON.stringify(calls[2]), JSON.stringify(['live', 'slot_1', { liveUrl: 'https://www.tiktok.com/@me/video/1' }]));
+  assert.equal(page.state.schedule.bundle, null);
+  await page.markSubmission('sub_1', 'submitted');
+  assert.equal(JSON.stringify(calls[3]), JSON.stringify(['submission', 'sub_1', { status: 'submitted' }]));
+});
+
+test('ops: caps and resuming renders go through the API', async t => {
+  const calls = [];
+  const view = (ai, gpu) => ({ stages: [{ key: 'review_ready', label: 'Ready for review', count: 4 }], budget: { ai: { spent_usd: 1, cap_usd: ai, open: false }, gpu: { spent_usd: 0, cap_usd: gpu, open: false }, renders_paused_until: null },
+    cost_days: [], earnings: { days: 30, campaigns: [], total: { estimated_usd: 0, paid_usd: 0, estimated_for_paid_usd: 0, paid_vs_estimate: null } }, runner: null, alerts: [] });
+  const api = {
+    me: async () => session, listProjects: async () => [],
+    getFactoryOps: async () => { calls.push(['ops']); return view(5, 5); },
+    saveFactoryCaps: async (body) => { calls.push(['caps', body]); return view(body.dailyAiUsd ?? 5, body.dailyGpuUsd ?? 5); },
+    resumeRenders: async () => { calls.push(['resume']); return view(5, 5); },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.go('ops');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.state.ops.aiCap, '5');  // current caps prefill the fields
+  page.opsState({ aiCap: '2.5', gpuCap: '' });
+  await page.saveCaps();
+  assert.equal(page.state.ops.aiCap, '2.5');
+  await page.resumeRenders();
+  assert.equal(JSON.stringify(calls), JSON.stringify([['ops'], ['caps', { dailyAiUsd: 2.5, dailyGpuUsd: null }], ['resume']]));
+});
+
+test('report: timer, threshold and typed-in views go through the API', async t => {
+  const calls = [];
+  const report = { days: 7, campaigns: [{ campaign_id: 'cmp_1', campaign_name: 'Acme', hours: 2, posts: 1, views: 3000, estimated_usd: 6, paid_usd: null, earnings_per_hour: 3, earnings_basis: 'estimated', submission_approval_rate: null, review_approval_rate: 1, deprioritised: false }],
+    breakdowns: {}, rejection_reasons: [], review_approval_rate: 1, timer: null, min_earnings_per_hour: 5, guidance: [], posts: [{ submission_id: 'sub_1', campaign_name: 'Acme', platform: 'tiktok', live_url: 'https://www.tiktok.com/@me/video/1', views: null, retention: null, estimated: 0, payout: null, status: 'ready', created_at: 1 }] };
+  const api = {
+    me: async () => session, listProjects: async () => [], listCampaigns: async () => [{ id: 'cmp_1', name: 'Acme', sources: [], accounts: [] }],
+    getReport: async (body, opts) => { calls.push(['report', opts.query.days]); return report; },
+    startTimer: async (body) => { calls.push(['start', body]); return { timer: { campaign_id: 'cmp_1', campaign_name: 'Acme', started_at: 1 } }; },
+    stopTimer: async () => { calls.push(['stop']); return { timer: null }; },
+    enterViews: async (id, body) => { calls.push(['views', id, body]); return { submission_id: id, views: body.views, estimated_earnings_usd: 6 }; },
+    saveFactoryPreferences: async (body) => { calls.push(['prefs', body]); return { ...report, min_earnings_per_hour: body.minEarningsPerHour }; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.go('report');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.state.report.threshold, '5');  // the saved threshold prefills the field
+  page.reportState({ timerCampaign: 'cmp_1' });
+  await page.startTimer();
+  assert.equal(page.state.report.data.timer.campaign_name, 'Acme');
+  await page.stopTimer();
+  page.reportState({ views: { sub_1: '3000' } });
+  await page.saveViews('sub_1');
+  page.reportState({ threshold: '' });
+  await page.saveThreshold();
+  const sent = calls.filter(c => c[0] !== 'report');
+  assert.equal(JSON.stringify(sent), JSON.stringify([['start', { campaignId: 'cmp_1' }], ['stop'], ['views', 'sub_1', { views: 3000 }], ['prefs', { minEarningsPerHour: null }]]));
+  assert.equal(calls[0][1], 7);
+});
+
+test('the usage page shows this month\'s AI actions and tokens', async t => {
+  const ai = { usedActions: 7, limitActions: 100, remainingActions: 93, inputTokens: 12000, outputTokens: 3400 };
+  const api = { me: async () => session, listProjects: async () => [], getUsage: async () => ({ usedMinutes: 1, limitMinutes: 60, remainingMinutes: 59, entries: [], ai }) };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  await page.loadUsage();
+  assert.equal(page.renderVals().appProps.v.usageAi.usedActions, 7);
+  page.resetSession();
+  assert.equal(page.state.usageAi, null);
 });
 
 test('usage activity converts ledger seconds without inventing minutes', t => {
@@ -624,6 +914,33 @@ test('retry calls only the failed job endpoint',async t=>{
   await page.retrySocialJob(batch.jobs[1]);assert.deepEqual(retries,['x']);
 });
 
+test('posting queue: saves settings, queues only approved selections and opens a Short to edit its captions',async t=>{
+  const calls=[];
+  const candidates=[{render_id:'rnd_a',title:'Hook A',project_name:'Episode',resolution:1080,duration_sec:31,created_at:1,expires_at:2,url:'/v1/rendered/rnd_a?expires=1&signature=s'},{render_id:'rnd_b',title:'Hook B',project_name:'Episode',resolution:1080,duration_sec:42,created_at:1,expires_at:2}];
+  let data={settings:null,items:[],candidates};
+  const page=await publishingPage(t,{
+    getAutopost:async()=>data,
+    saveAutopostSettings:async body=>{calls.push(['save',body]);return data={...data,settings:{...body,tiktok:body.tiktok||null,instagram:{share_to_feed:true}}};},
+    queueAutopost:async body=>{calls.push(['queue',body]);return data={...data,items:[{id:'apost_1',render_id:'rnd_a',title:'Hook A',slot_at:Date.now()+3600e3,status:'queued',copy_ready:false,url:candidates[0].url,batch:null}],candidates:[candidates[1]]};},
+  });
+  page.go('autopost');await new Promise(resolve=>setImmediate(resolve));
+  const a=()=>page.state.autopost;
+  assert.equal(a().form.platforms.join(','),'youtube,tiktok,x');assert.equal(a().form.tiktok.privacy,'');assert.equal(a().dirty,true);
+  // TikTok needs an explicit visibility choice and consent; nothing is preselected.
+  page.editAutopost({platforms:['youtube','x'],slots:['08:30','19:00']});
+  await page.saveAutopostSettings();
+  assert.equal(calls[0][0],'save');assert.equal(calls[0][1].platforms.join(','),'youtube,x');assert.equal('tiktok' in calls[0][1],false);
+  assert.equal(a().dirty,false);
+  page.setState(s=>({autopost:{...s.autopost,selected:{rnd_a:true}}}));
+  await page.queueAutopost();assert.equal(calls.length,1,'nothing is queued without approval');
+  page.setState(s=>({autopost:{...s.autopost,approved:true}}));
+  await page.queueAutopost();
+  assert.equal(JSON.stringify(calls[1]),JSON.stringify(['queue',{render_ids:['rnd_a'],approved:true}]));
+  assert.equal(a().approved,false);assert.equal(Object.keys(a().selected).length,0);assert.equal(a().data.items.length,1);
+  await page.openPublish({id:'rnd_a',url:'http://api.test/v1/rendered/rnd_a',fromAutopost:true});
+  assert.equal(page.state.route,'publish');assert.equal(page.state.result.fromAutopost,true);
+});
+
 test('paths with several parameters fill them in order and encode each one', async () => {
   const calls = [];
   const api = S.createHttpApi({ baseUrl: 'http://api.test', storage: null, fetch: async (url, init) => { calls.push({ url, ...init }); return response({}); } });
@@ -692,6 +1009,72 @@ test('editor loads captions, commits text on blur, saves edits before rendering'
   assert.equal(save[3].chunks[0].words[1].text, 'founders');
   assert.equal(JSON.stringify(render), JSON.stringify(['render', 'p1', { clipId: 'c1', resolution: 1080, captions: true, framing: 'fit' }]));
   assert.equal(page.state.captions.dirty, false);
+});
+
+test('clip length: nudges save in order, preview follows, edited captions need a yes, reset restores AI timing', async t => {
+  const calls = [];
+  const edited = { projectId: 'p1', clipId: 'c1', clipStart: 4, clipEnd: 24, preset: 'clean-bold', keepFillers: false, edited: true, stale: false, transcriptRevision: 1,
+    chunks: [{ id: 'c0', start: 4, end: 4.6, words: [{ text: 'Most', start: 4, end: 4.6 }] }] };
+  let resolveFirst;
+  const page = component({ ...S, createApi: () => ({
+    getCaptions: async () => edited,
+    listCaptionPresets: async () => [{ id: 'clean-bold', label: 'Clean Bold', description: '', style: { font_name: 'Montserrat ExtraBold' } }],
+    adjustClip: async (id, clipId, body) => {
+      calls.push(body);
+      if (calls.length === 1) await new Promise((r) => { resolveFirst = r; });
+      if (body.reset) throw new Error('reset is sent as times');
+      const ai = { aiStart: 4, aiEnd: 24 };
+      const back = body.start === 4 && body.end === 24;
+      return { clip: { id: 'c1', rank: 1, start: body.start, end: body.end, duration: body.end - body.start, hook: 'Hook', combined: 80, ...(back ? {} : ai) },
+        captions: { ...edited, edited: false, clipStart: body.start, clipEnd: body.end } };
+    },
+    getClips: async () => ({ clips: [] }), getProjectPlayback: async () => null, getProjectDownloads: async () => [],
+  }) });
+  t.after(() => page.componentWillUnmount());
+  page.componentDidMount();
+  page.setState({ me: session, projectId: 'p1', project: { id: 'p1', durationSec: 60 }, clipsRes: { clips: [{ id: 'c1', rank: 1, start: 4, end: 24, duration: 20, hook: 'Hook', combined: 80 }] } });
+  page.renderVals().clips[0].preview();
+  await new Promise((r) => setImmediate(r));
+  let tm = page.renderVals().pv.timing;
+  assert.equal(tm.lengthLabel, '20.0s');
+  assert.equal(tm.adjusted, false);
+
+  // Hand-edited captions: moving the end asks first and changes nothing until confirmed.
+  tm.nudge('end', 1);
+  tm = page.renderVals().pv.timing;
+  assert.equal(tm.confirm, true);
+  assert.equal(calls.length, 0);
+  tm.cancelReplace();
+  assert.equal(page.renderVals().pv.timing.confirm, false);
+  page.renderVals().pv.timing.nudge('end', 1);
+  page.renderVals().pv.timing.confirmReplace();
+  await new Promise((r) => setImmediate(r));
+  // The preview uses the new end at once and jumps near it.
+  let pv = page.renderVals().pv;
+  assert.equal(pv.end, 25);
+  assert.equal(pv.timing.seek.at, 22);
+  assert.equal(pv.timing.saving, true);
+  // Two more clicks while the first save is in flight: only the newest value is sent next.
+  pv.timing.nudge('end', 1);
+  page.renderVals().pv.timing.nudge('start', -1);
+  assert.equal(page.renderVals().pv.timing.lengthLabel, '23.0s');
+  resolveFirst();
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(JSON.stringify(calls), JSON.stringify([{ start: 4, end: 25, resetCaptions: true }, { start: 3, end: 26, resetCaptions: false }]));
+  pv = page.renderVals().pv;
+  assert.equal(pv.timing.saving, false);
+  assert.equal(pv.timing.adjusted, true);
+  assert.equal(pv.timing.aiLabel, 'AI suggested 0:04.0 – 0:24.0 (20.0s)');
+  assert.equal(page.state.captions.track.edited, false);
+  assert.equal(page.renderVals().clips[0].range, '0:03 – 0:26');
+
+  // Too short is refused locally; typed values work; reset goes back to the AI timing.
+  pv.timing.set('end', 4);
+  assert.equal(page.renderVals().pv.timing.error, 'A clip must be at least 3 seconds long.');
+  page.renderVals().pv.timing.reset();
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ start: 4, end: 24, resetCaptions: false }));
+  assert.equal(page.renderVals().pv.timing.adjusted, false);
 });
 
 test('LLM highlights without sub-scores show one engagement score and signal note', (t) => {
@@ -829,10 +1212,11 @@ test('every client endpoint exists in the API contract with the same method', ()
 // Objects made inside the page's VM realm compare as plain JSON.
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-// A story as the API returns it, at a given status/revision.
+// A story as the API returns it, at a given status/revision, with the editor's view.
 function storyFixture(patch = {}) {
-  const scenes = [1, 2, 3].map(id => ({ id, narration: `Scene ${id} line one. Line two.`, visual_description: 'Waves.', mood: 'eerie' }));
-  return {
+  const scenes = [1, 2, 3].map(id => ({ id, narration: `Scene ${id} line one. Line two.`, visual_description: 'Waves.', mood: 'eerie', enabled: true, trimStart: 0, trimEnd: null, image: null, voicePreset: null, stylePreset: null, take: 0 }));
+  const sceneInfo = (s) => ({ id: s.id, words: 6, estimatedSeconds: 2.6, voice: 'missing', speechSeconds: null, spokenSeconds: null, wordTimes: [], trimError: null, voicePreset: null, stylePreset: null, thumbnailUrl: null, image: null, preview: { state: 'none', url: null }, error: null, undo: 0 });
+  const story = {
     id: 'sty_1', title: 'The Second Bottle', status: 'draft', revision: 1, createdAt: 1, updatedAt: 1,
     genre: 'mystery', targetSeconds: 30, tone: '', topic: 'a bottle', story: null,
     script: { title: 'The Second Bottle', hook: 'Scene 1 line one.', scenes, estimated_seconds: 30 },
@@ -842,100 +1226,113 @@ function storyFixture(patch = {}) {
     renderSettings: { background: { kind: 'bundled', id: 'midnight', name: null, projectId: null }, music: null, captionPreset: 'clean-bold', captions: true, titleCard: 'title' },
     lastRenderId: null,
     usage: { script: { seconds: 4.2, inputTokens: 900, outputTokens: 300, cacheReadTokens: 0, costUsd: 0.03, cached: false }, voice: null, render: null, totalCostUsd: 0.03 },
+    defaults: { voicePreset: null, stylePreset: null }, totalSeconds: 9, preview: { state: 'none', url: null, error: null }, tasks: 0, previewStalled: false,
     ...patch,
   };
+  story.scenes = patch.scenes || story.script.scenes.map(sceneInfo);
+  return story;
 }
-const VOICE = { provider: 'kokoro', voice: 'af_heart', speed: 0.8, durationSec: 31.2, tooLong: false, scenes: [], words: [], timingSources: ['provider'], characters: 300, costUsd: 0, cachedScenes: 0, loudness: { inputLufs: -25, outputLufs: -14.3 }, stale: false };
 
 function storyApi(calls) {
   const record = (name, result) => async (...args) => { calls.push([name, ...args]); return typeof result === 'function' ? result(...args) : result; };
+  let revision = 1;
+  const next = (patch = {}) => storyFixture({ revision: ++revision, ...patch });
   return {
     listStoryGenres: record('genres', { genres: [{ id: 'mystery', label: 'Mystery', defaultTone: 'quiet', moods: [], defaultBackground: 'midnight' }], lengths: [30, 45, 60] }),
-    listStoryVoices: record('voices', { defaultProvider: 'kokoro', providers: [
-      { id: 'kokoro', label: 'Kokoro', available: true, reason: null, speedRange: [0.7, 1.4], defaultSpeed: 0.8, voices: [{ id: 'af_heart', label: 'Heart', description: '' }, { id: 'bm_fable', label: 'Fable', description: '' }] },
-      { id: 'elevenlabs', label: 'ElevenLabs', available: false, reason: 'Set ELEVENLABS_API_KEY.', speedRange: [0.7, 1.2], defaultSpeed: 1, voices: [] },
-    ] }),
-    listStoryAssets: record('assets', { backgrounds: [{ kind: 'bundled', id: 'midnight', label: 'Midnight', description: 'Generated loop' }, { kind: 'library', id: 'prj_1', label: 'Episode', description: 'Your upload' }], music: [], captionPresets: [{ id: 'clean-bold', label: 'Clean Bold' }] }),
+    listStoryPresets: record('presets', { voices: [{ id: 'warm-narrator', label: 'Warm narrator', description: 'Calm', provider: 'kokoro', available: true, reason: null }, { id: 'studio-calm', label: 'Studio calm', description: '', provider: 'elevenlabs', available: false, reason: 'Set ELEVENLABS_API_KEY.' }], styles: [{ id: 'clean', label: 'Clean', description: '', captionPreset: 'clean-bold', motion: 'varied' }] }),
+    listStoryAssets: record('assets', { backgrounds: [{ kind: 'bundled', id: 'midnight', label: 'Midnight', description: 'Generated loop' }, { kind: 'ai', id: 'flux', label: 'AI pictures', description: 'FLUX' }], music: [], captionPresets: [{ id: 'clean-bold', label: 'Clean Bold' }] }),
     createStory: record('create', () => storyFixture()),
-    getStory: record('get', () => storyFixture()),
+    getStory: record('get', () => storyFixture({ revision })),
     listStoryRenders: record('renders', { renders: [] }),
-    updateStoryScript: record('save', (id, body) => storyFixture({ revision: body.revision + 1, script: body.script, scriptSource: 'edited' })),
-    regenerateStoryScript: record('regenerate', (id, body) => storyFixture({ revision: body.revision + 1, warnings: [] })),
-    requestStoryVoice: record('voice', (id, body) => storyFixture({ revision: body.revision + 1, status: 'voicing', voiceJob: { request: { provider: body.provider, voice: body.voice, speed: body.speed }, progress: 0, error: null } })),
-    getStoryVoicePlayback: record('playback', { url: '/v1/story-audio/sty_1?expires=1&signature=s', expiresAt: 1 }),
-    renderStory: record('render', (id, body) => storyFixture({ revision: body.revision + 1, status: 'rendering', voice: VOICE })),
+    updateStoryScene: record('scene', (id, sceneId, body) => {
+      const story = storyFixture();
+      story.script.scenes = story.script.scenes.map(s => (s.id === sceneId ? { ...s, ...body, revision: undefined } : s));
+      return next({ script: story.script });
+    }),
+    updateStorySettings: record('settings', (id, body) => next({ defaults: { voicePreset: body.voicePreset ?? null, stylePreset: null } })),
+    reorderStoryScenes: record('reorder', (id, body) => { const story = storyFixture(); story.script.scenes = body.order.map(i => story.script.scenes.find(s => s.id === i)); return next({ script: story.script }); }),
+    duplicateStoryScene: record('duplicate', () => next()),
+    deleteStoryScene: record('deleteScene', () => next()),
+    undoStoryScene: record('undo', () => next()),
+    regenerateStoryScene: record('regenerateScene', () => next({ status: 'previewing', tasks: 1 })),
+    previewStoryScene: record('preview', () => next({ status: 'previewing', tasks: 1 })),
+    previewStory: record('previewAll', () => next({ status: 'previewing', tasks: 1, preview: { state: 'queued', url: null, error: null } })),
+    sampleStoryVoice: record('sample', { url: '/v1/story-files/sty_1/sample/abc?expires=1&signature=s', expiresAt: 1 }),
+    listStoryImages: record('library', { images: [] }),
+    uploadStoryImage: record('upload', { id: 'img_1', source: 'upload', name: 'a.png', licence: 'own', credit: '', sourceUrl: null, width: 400, height: 600, addedAt: 1, url: '/v1/story-files/sty_1/asset/img_1.png?s' }),
+    regenerateStoryScript: record('regenerate', (id, body) => next({ warnings: [] })),
+    renderStory: record('render', (id, body) => next({ status: 'rendering' })),
     listStories: record('list', { stories: [] }),
   };
 }
 
-test('story tab writes, edits, voices and renders a story with clear step states', async t => {
+async function openedStory(t, patchApi = () => {}) {
   const calls = [];
   const api = storyApi(calls);
+  patchApi(api);
   const page = component({ ...S, createApi: () => api });
   t.after(() => page.componentWillUnmount());
   page.componentDidMount();
   page.setState({ me: session });
   page.newStory();
   await page.loadStoryOptions();
-  let v = page.renderVals();
-  assert.equal(page.state.np.tab, 'story');
-  assert.equal(v.isStoryTab, true);
-  assert.equal(v.story.canCreate, false);  // no topic yet
-  v.story.setForm({ topic: 'a bottle', seconds: 30, tone: '  dry ' });
-  assert.equal(page.renderVals().story.canCreate, true);
-  assert.deepEqual(plain(page.state.story.voiceChoice), { provider: 'kokoro', voice: 'af_heart', speed: 0.8 });  // provider default speed
-
+  page.renderVals().story.setForm({ topic: 'a bottle', seconds: 30 });
   await page.createStory();
-  assert.deepEqual(plain(calls.find(c => c[0] === 'create')[1]), { genre: 'mystery', targetSeconds: 30, tone: 'dry', topic: 'a bottle' });
+  return { page, api, calls };
+}
+
+test('story editor: create, autosave scene and video edits, reorder and render', async t => {
+  const { page, api, calls } = await openedStory(t);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'create')[1]), { genre: 'mystery', targetSeconds: 30, tone: '', topic: 'a bottle' });
   assert.equal(page.state.route, 'story');
-  v = page.renderVals().story;
-  assert.deepEqual(plain(v.steps.map(s => s.state)), ['done', 'current', 'todo']);
-  assert.equal(v.canVoice, true);
-  assert.equal(v.canRender, false);
-  assert.match(v.wordLine, /^18 words · budget 65–75 · about \d+ s$/);
+  let v = page.renderVals().story;
+  assert.deepEqual(plain(v.scenes.map(s => s.id)), [1, 2, 3]);
+  assert.equal(v.selected.id, 1);
   assert.equal(v.costLine, 'Script 4.2 s · $0.0300 — total $0.0300');
+  assert.equal(v.voices.length, 2);
 
-  // Unsaved edits block the voice until saved; saving sends the revision and the draft.
-  v.editScene(1, 'narration', 'A brand new line here.');
+  // Typing is shown at once and saved as one request after a pause, with the revision.
+  v.select(2);
+  v.editScene(2, 'narration', 'A brand new', 5000);
+  page.renderVals().story.editScene(2, 'narration', 'A brand new line here.', 5000);
   v = page.renderVals().story;
-  assert.equal(v.dirty, true);
-  assert.equal(v.canVoice, false);
-  assert.equal(v.steps[0].detail, 'Unsaved changes');
-  await v.saveScript();
-  const saved = calls.find(c => c[0] === 'save');
-  assert.equal(saved[2].revision, 1);
-  assert.equal(saved[2].script.scenes[1].narration, 'A brand new line here.');
-  assert.equal(page.state.story.dirty, false);
+  assert.equal(v.selected.narration, 'A brand new line here.');
+  assert.equal(v.selected.voiceLabel, 'Voice out of date');
+  assert.equal(v.saveLabel, 'Saving…');
+  await page.flushStoryEdits();
+  const saves = calls.filter(c => c[0] === 'scene');
+  assert.equal(saves.length, 1);
+  assert.deepEqual(plain(saves[0].slice(1)), ['sty_1', 2, { revision: 1, narration: 'A brand new line here.' }]);
+  assert.equal(page.renderVals().story.saveLabel, 'All changes saved');
 
-  // Voice: queued, followed while generating, then playable.
-  await page.renderVals().story.generateVoice();
-  assert.deepEqual(plain(calls.find(c => c[0] === 'voice')[2]), { revision: 2, provider: 'kokoro', voice: 'af_heart', speed: 0.8 });
-  assert.equal(page.state.story.current.status, 'voicing');
-  assert.equal(page.renderVals().story.steps[1].detail, 'Generating…');
-  api.getStory = async () => storyFixture({ revision: 4, status: 'voiced', voice: VOICE });
-  await page.reloadStory();
-  await new Promise(resolve => setImmediate(resolve));
+  // Video settings autosave too; reordering sends the new order of ids.
+  page.renderVals().story.editVideo('voicePreset', 'warm-narrator');
+  await page.flushStoryEdits();
+  assert.deepEqual(plain(calls.find(c => c[0] === 'settings')[2]), { revision: 2, voicePreset: 'warm-narrator' });
+  await page.renderVals().story.move(2, -1);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'reorder')[2]), { revision: 3, order: [2, 1, 3] });
+  assert.deepEqual(plain(page.renderVals().story.scenes.map(s => s.id)), [2, 1, 3]);
+  await page.renderVals().story.drop(2, 3);
+  assert.deepEqual(plain(calls.filter(c => c[0] === 'reorder')[1][2].order), [1, 3, 2]);
+
+  // Render final speaks the scenes that need it, with the saved background.
   v = page.renderVals().story;
-  assert.equal(page.state.story.audioUrl, 'http://api.test/v1/story-audio/sty_1?expires=1&signature=s');
-  assert.deepEqual(plain(v.steps.map(s => s.state)), ['done', 'done', 'current']);
-  assert.equal(v.canRender, true);
-
-  // Render with the chosen background, then the result opens Review & publish.
-  v.setRender({ background: { kind: 'library', id: 'prj_1' }, titleCard: 'hook' });
-  await page.renderVals().story.render();
+  assert.equal(v.renderLabel, 'Voice 3 scenes and render');
+  await v.render();
   const rendered = calls.find(c => c[0] === 'render')[2];
-  assert.deepEqual(plain(rendered.background), { kind: 'library', id: 'prj_1' });
-  assert.equal(rendered.titleCard, 'hook');
+  assert.equal(rendered.voiceStale, true);
+  assert.deepEqual(plain(rendered.background), { kind: 'bundled', id: 'midnight' });
+  assert.equal(rendered.titleCard, 'title');
   assert.equal(page.state.story.current.status, 'rendering');
+  assert.equal(page.renderVals().story.jobRunning, true);
+
   const short = { id: 'rnd_1', url: '/v1/rendered/rnd_1?x', downloadUrl: '/v1/rendered/rnd_1?x&download=true', filename: 's.mp4', durationSec: 32, createdAt: 2, expiresAt: 3 };
-  api.getStory = async () => storyFixture({ revision: 6, status: 'rendered', voice: VOICE, lastRenderId: 'rnd_1' });
+  api.getStory = async () => storyFixture({ revision: 9, status: 'rendered', lastRenderId: 'rnd_1' });
   api.listStoryRenders = async () => ({ renders: [short] });
   await page.reloadStory();
   await new Promise(resolve => setImmediate(resolve));
   v = page.renderVals().story;
   assert.equal(v.renders[0].playUrl, 'http://api.test/v1/rendered/rnd_1?x');
-  assert.equal(v.renders[0].url, 'http://api.test/v1/rendered/rnd_1?x');  // Review & publish plays result.url
-  assert.deepEqual(plain(v.steps.map(s => s.state)), ['done', 'done', 'done']);
   api.listSocialAccounts = async () => ({ accounts: [], platforms: [] });
   api.getSocialCopy = async () => ({ copy: {} });
   api.getPublishingHistory = async () => [];
@@ -946,7 +1343,38 @@ test('story tab writes, edits, voices and renders a story with clear step states
   assert.equal(page.state.route, 'story');
 });
 
-test('story errors stay on screen and a stale story is reloaded', async t => {
+test('story editor: a stale save is retried once and a rejected edit is explained', async t => {
+  const { page, api, calls } = await openedStory(t);
+  let first = true;
+  const save = api.updateStoryScene;
+  api.updateStoryScene = async (...args) => {
+    if (first) { first = false; calls.push(['scene-stale', ...args]); throw new S.ApiError('STALE_REVISION', 'This story changed in another tab.', 409); }
+    return save(...args);
+  };
+  api.getStory = async () => storyFixture({ revision: 7 });
+  page.renderVals().story.editScene(1, 'mood', 'calm', 5000);
+  await page.flushStoryEdits();
+  const retried = calls.filter(c => c[0] === 'scene');
+  assert.equal(retried.length, 1);
+  assert.deepEqual(plain(retried[0][3]), { revision: 7, mood: 'calm' });
+  assert.equal(page.state.story.saveError, null);
+
+  api.updateStoryScene = async () => { throw new S.ApiError('INVALID_INPUT', 'Keep at least one scene switched on.', 422); };
+  page.renderVals().story.editScene(1, 'enabled', false, 0);
+  await page.flushStoryEdits();
+  const v = page.renderVals().story;
+  assert.equal(v.saveError, 'Keep at least one scene switched on.');
+  assert.equal(v.saveLabel, 'Not saved');
+  assert.equal(v.selected.enabled, true);  // the rejected edit is dropped
+
+  // Shorten and a new script still work from the editor.
+  page.storyState({ current: storyFixture({ revision: 10, warnings: ['It runs about 63 seconds; Shorts must stay under 60.'] }) });
+  assert.equal(page.renderVals().story.canShorten, true);
+  await page.renderVals().story.shorten();
+  assert.deepEqual(plain(calls.filter(c => c[0] === 'regenerate').map(c => c[2])), [{ revision: 10, shorten: true }]);
+});
+
+test('story errors on create stay on screen', async t => {
   const calls = [];
   const api = storyApi(calls);
   const page = component({ ...S, createApi: () => api });
@@ -960,55 +1388,62 @@ test('story errors stay on screen and a stale story is reloaded', async t => {
   assert.equal(page.state.route, 'new');
   assert.match(page.state.story.createError, /rephrase the topic/);
   assert.equal(page.state.story.creating, false);
-
-  await page.openStory('sty_1');
-  api.updateStoryScript = async () => { throw new S.ApiError('STALE_REVISION', 'This story changed in another tab.', 409); };
-  page.renderVals().story.editField('title', 'Mine');
-  let reloaded = 0;
-  api.getStory = async () => { reloaded++; return storyFixture({ revision: 9 }); };
-  await page.renderVals().story.saveScript();
-  assert.match(page.state.story.scriptError, /another tab/);
-  assert.equal(reloaded, 1);
-  assert.equal(page.state.story.draft.title, 'Mine');  // the creator's edit is kept
-  assert.equal(page.state.story.current.revision, 9);
-
-  // Over-length voice offers a one-click shorten.
-  api.getStory = async () => storyFixture({ revision: 10, status: 'voiced', voice: { ...VOICE, durationSec: 63, tooLong: true }, warnings: ['The voiceover runs 63 seconds; Shorts must stay under 60.'] });
-  page.storyState({ dirty: false });
-  await page.reloadStory();
-  const v = page.renderVals().story;
-  assert.equal(v.canShorten, true);
-  await v.shorten();
-  assert.deepEqual(plain(calls.filter(c => c[0] === 'regenerate').map(c => c[2])), [{ revision: 10, shorten: true }]);
 });
 
-test('AI pictures: new-pictures option, drawing progress and scene thumbnails', async t => {
-  const calls = [];
-  const api = storyApi(calls);
-  api.listStoryAssets = async () => ({ backgrounds: [{ kind: 'ai', id: 'flux', label: 'AI pictures', description: 'FLUX.1 schnell (free, runs locally)' }], music: [], captionPresets: [{ id: 'clean-bold', label: 'Clean Bold' }] });
-  api.getStoryImageLinks = async (id) => { calls.push(['links', id]); return { scenes: [{ id: 1, url: '/v1/story-images/sty_1/1?s' }, { id: 2, url: '/v1/story-images/sty_1/2?s' }] }; };
-  const page = component({ ...S, createApi: () => api });
-  t.after(() => page.componentWillUnmount());
-  page.componentDidMount();
-  page.setState({ me: session });
-  api.getStory = async () => storyFixture({ revision: 3, status: 'voiced', voice: VOICE });
-  await page.openStory('sty_1');
-  await page.loadStoryOptions();
+test('story editor: previews, regenerate, undo, delete, samples and image uploads', async t => {
+  const { page, api, calls } = await openedStory(t);
   let v = page.renderVals().story;
-  v.setRender({ background: { kind: 'ai', id: 'flux' }, newImages: true });
-  await page.renderVals().story.render();
-  const body = calls.find(c => c[0] === 'render')[2];
-  assert.deepEqual(plain(body.background), { kind: 'ai', id: 'flux' });
-  assert.equal(body.newImages, true);
-  assert.equal(page.state.story.renderChoice.newImages, false);  // one-off: the next render reuses pictures
-  api.getStory = async () => storyFixture({ revision: 5, status: 'rendering', voice: VOICE, renderJob: { request: null, progress: 0.45, error: null } });
-  await page.reloadStory();
-  assert.equal(page.state.story.current.renderJob.progress, 0.45);
-  const images = { provider: 'flux', variant: 1, scenes: [{ id: 1, prompt: 'A lighthouse.', cached: false }, { id: 2, prompt: 'Rocks.', cached: true }] };
-  api.getStory = async () => storyFixture({ revision: 6, status: 'rendered', voice: VOICE, images, usage: { script: null, voice: null, render: { seconds: 3, costUsd: 0 }, images: { seconds: 120.5, drawn: 1, costUsd: 0 }, totalCostUsd: 0 } });
-  await page.reloadStory();
-  await new Promise(resolve => setImmediate(resolve));
+  await v.preview(1);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'preview').slice(1)), ['sty_1', 1]);
+  assert.equal(page.state.story.current.status, 'previewing');
+  assert.equal(page.renderVals().story.jobRunning, false);  // previews never lock editing
+  assert.ok(page.storyPoller);  // followed until the preview is ready
+
+  await page.renderVals().story.regenerateScene(2);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'regenerateScene').slice(1)), ['sty_1', 2, { revision: 2 }]);
+  await page.renderVals().story.undo(2);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'undo').slice(1)), ['sty_1', 2, { revision: 3 }]);
+  await page.renderVals().story.duplicate(3);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'duplicate').slice(1)), ['sty_1', 3, { revision: 4 }]);
+  vmContextOf(page).window.confirm = () => true;
+  await page.renderVals().story.removeScene(3);
+  // (JSON turns the empty body slot into null.)
+  assert.deepEqual(plain(calls.find(c => c[0] === 'deleteScene').slice(1)), ['sty_1', 3, null, { query: { revision: 5 } }]);
+
+  await page.renderVals().story.sample('warm-narrator', 1);
+  assert.deepEqual(plain(calls.find(c => c[0] === 'sample').slice(1)), ['sty_1', { preset: 'warm-narrator', sceneId: 1 }]);
+  assert.equal(page.renderVals().story.sampleClip.url, 'http://api.test/v1/story-files/sty_1/sample/abc?expires=1&signature=s');
+
+  // Uploading needs a file and the rights confirmation; the image goes on the scene.
   v = page.renderVals().story;
-  assert.deepEqual(plain(v.imageLinks.map(l => l.url)), ['http://api.test/v1/story-images/sty_1/1?s', 'http://api.test/v1/story-images/sty_1/2?s']);
-  assert.match(v.costLine, /^Pictures 120\.5 s · 1 drawn · free · Render 3\.0 s — total free$/);
+  v.select(1);
+  page.renderVals().story.startUpload();
+  const file = { name: 'a.png', type: 'image/png' };
+  page.renderVals().story.setUpload({ file, rights: true, credit: '  Me  ' });
+  await page.renderVals().story.submitUpload();
+  const upload = calls.find(c => c[0] === 'upload');
+  assert.equal(upload[2], file);
+  assert.deepEqual(plain(upload[3]), { query: { licence: 'own', rightsConfirmed: 'true', filename: 'a.png', credit: 'Me', sourceUrl: '' } });
+  await page.flushStoryEdits();
+  assert.deepEqual(plain(calls.filter(c => c[0] === 'scene').at(-1).slice(2)), [1, { revision: calls.filter(c => c[0] === 'scene').at(-1)[3].revision, image: { assetId: 'img_1' } }]);
+  assert.equal(page.state.story.upload, null);
+  page.renderVals().story.openLibrary();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(plain(page.state.story.library), []);
+});
+
+test('story uploads and deletes send query parameters; images go as raw bytes', async () => {
+  const { calls, fetch } = recorder();
+  const api = S.createHttpApi({ baseUrl: 'http://api.test', fetch });
+  await api.signIn({ email: 'maya@example.com', password: 'secret' });
+  const image = new Blob(['png-bytes'], { type: 'image/png' });
+  await api.uploadStoryImage('sty 1', image, { query: { licence: 'cc-by', rightsConfirmed: 'true', credit: 'Ana & co', sourceUrl: '' } });
+  const sent = calls.at(-1);
+  assert.equal(sent.url, 'http://api.test/v1/stories/sty%201/images?licence=cc-by&rightsConfirmed=true&credit=Ana+%26+co');
+  assert.equal(sent.headers['Content-Type'], 'image/png');
+  assert.equal(sent.body, image);
+  await api.deleteStoryScene('sty_1', 3, undefined, { query: { revision: 6 } });
+  assert.equal(calls.at(-1).url, 'http://api.test/v1/stories/sty_1/scenes/3?revision=6');
+  assert.equal(calls.at(-1).method, 'DELETE');
+  assert.equal(calls.at(-1).body, undefined);
 });
