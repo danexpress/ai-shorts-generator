@@ -752,8 +752,25 @@ class Store:
             if path.parent == render_root:
                 path.unlink(missing_ok=True)
             self.db.delete(render)
+        self.purge_smart_edits(p)
         p.update(status="deleted", name="Deleted project", sourceExpired=True)
         self.db.execute(delete(UploadRecord).where(UploadRecord.projectId == p.id))
+
+    def purge_smart_edits(self, p: ProjectRecord):
+        """Smart Edits hold transcript words and preview files: remove both."""
+        from .smartedit.db_models import EditRecord, EditVersionRecord
+
+        root = (self.settings.media_dir / "smartedit-previews").resolve()
+        edits = list(self.db.scalars(select(EditRecord).where(EditRecord.project_id == p.id)))
+        for edit in edits:
+            if edit.preview_name:
+                path = (root / edit.preview_name).resolve()
+                if path.parent == root:
+                    path.unlink(missing_ok=True)
+        ids = [e.id for e in edits]
+        if ids:
+            self.db.execute(delete(EditVersionRecord).where(EditVersionRecord.edit_id.in_(ids)))
+            self.db.execute(delete(EditRecord).where(EditRecord.id.in_(ids)))
 
     def purge_source(self, p: ProjectRecord):
         root = (self.settings.media_dir / "sources").resolve()

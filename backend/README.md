@@ -478,13 +478,21 @@ A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make fa
 
 ## Smart Edit
 
-Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phase 1 of 6 is built: word timing, speaker labels, cut candidates and the EDL core. Install with `uv sync --extra smartedit` (included in `make install` / `make run`).
+Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phases 1–2 of 6 are built: word timing, speaker labels, cut candidates and the EDL core; then multi-shot edits, the renderer and the Smart Edit screen. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
 
-- **Start one:** `POST /v1/projects/{id}/clips/{clipId}/smart-edits {aggressiveness: off|light|medium|high, platform}`. The processing worker then:
+- **Start one:** `POST /v1/projects/{id}/clips/{clipId}/smart-edits {draft: ai|rules, aggressiveness: off|light|medium|high, platform: any|shorts|tiktok|reels, splitScreen, shotSeconds}` (`GET` on the same path lists the clip's edits). The processing worker then:
   1. re-aligns only that clip's words with WhisperX (`SMARTEDIT_ALIGN=whisperx`, the default) and records each word's confidence. Without WhisperX the transcript's timing is used and marked approximate;
   2. labels speakers (`SMARTEDIT_DIARIZE=true`) with SpeechBrain's ECAPA speaker model and clustering. The model is downloaded once and needs no account or token. pyannote (WhisperX's own diarizer) isn't used because the WhisperX release that installs here needs pyannote 3.x, which fails with this torch/torchaudio;
   3. finds cut candidates: silences, fillers ("um", "uh", plus "like" and "you know" only when used as fillers) and false starts (a repeated phrase or a cut-off word);
-  4. saves version 1: a jump-cut EDL at the chosen aggressiveness. If that makes the clip shorter than the brief allows, a gentler level is used and the reason recorded.
+  4. tracks faces with OpenCV's YuNet detector (a 230 KB MIT-licensed model, downloaded once to `~/.cache/ai-shorts-generator/models` or `SMARTEDIT_MODELS_DIR` and checked against a pinned SHA-256). OpenCV 5 dropped the old Haar detector, so without YuNet, framing stays centred;
+  5. drafts the EDL. **AI draft** (`draft: ai`, the default, one AI action): `SMARTEDIT_MODEL` (default `claude-haiku-5-5`) answers in word ids, never raw times. It chooses an optional hook from later in the clip (at most 3 s, moved to the front: montage mode), the stretches to keep and up to 8 emphasis words. Jump cuts are applied inside the kept stretches and the EDL is validated. Problems go back for one retry, then `SMARTEDIT_ESCALATION_MODEL` (default `claude-sonnet-5-5`) gets one try, and after that the rule-based draft is used, with the reason recorded. **Rules** (`draft: rules`, free): jump cuts only. If either makes the clip shorter than the brief allows, a gentler level is used. Token use is recorded per creator;
+  6. plans shots:
+     - framing follows the speaker's face, ignoring small moves (a dead zone);
+     - punch-ins from 100% to 115% alternate on emphasis words, at jump cuts, and whenever a shot runs past 1.5× the pacing target (average shot length: Shorts 2.6 s, Reels 2.3 s, TikTok 2 s, or `shotSeconds`);
+     - with two diarized speakers on camera, the shot follows whoever is talking. Each speaker is matched to the face whose mouth moves most while they speak; with no clear evidence, left to right;
+     - quick back-and-forth (turns under 1.5 s for at least 2.5 s) becomes a split screen, one speaker above the other (`splitScreen`).
+
+     A brief that bans edits gets no cuts and no zooms.
 
   Timings are cached by source, range and transcript revision (`MEDIA_DIR/smartedit-cache/`).
 - **The EDL** has these parts:
@@ -507,10 +515,18 @@ Automatic multi-shot edits of a clip, described by a versioned **edit decision l
     - unknown subtitle styles or music;
     - anything the campaign bans.
 - **Campaign rules:** campaigns now have `allow_broll`, `allow_stock`, `allow_ai_images`, `allow_edits` and `allow_music`. Each is true unless the brief bans it, and brief extraction sets them. A ban blocks any EDL containing that element.
+- **Rendering:** `POST /v1/smart-edits/{id}/render {quality: preview|final}` compiles the current version into one FFmpeg pass (`app/smartedit/compile.py`):
+  - each segment is its own fast-seeked input, so a montage never decodes the footage in between;
+  - video is cut on exact frame numbers from the cut map, so picture and sound stay in sync however many cuts there are;
+  - shots are crops (a zoom is a smaller crop window, a split screen is two stacked 9:8 crops), and a "smooth" shot pans over 0.4 s;
+  - every cut gets an 8 ms audio fade (no pops), and subtitles retimed through the cut map are burned in.
+
+  The preview is 480×854 (`ultrafast`). It is served from a signed link (`/v1/smart-edit-previews/{id}`), isn't a render, and can't be posted. The final render is 1080×1920 and becomes a normal render: it is checked against the campaign brief first (render compliance plus the EDL's campaign rules) and fingerprinted with every source stretch it uses (`clip_fingerprints.source_ranges`). Duplicate detection compares the total overlapping footage, so two edits of the same moment still count as the same clip for the one-campaign rule. Deleting the project removes its Smart Edits and previews.
 - **Editing and versions:**
   - `PUT /v1/smart-edits/{id}/edl {edl, baseVersion}` saves a new version (409 if someone saved first). `POST /v1/smart-edits/{id}/check` validates without saving.
   - `GET /v1/smart-edits/{id}/versions` lists versions, and `POST …/versions/{n}/restore` makes an old one current again.
-  - `POST /v1/smart-edits/{id}/retry` re-queues a failed edit.
+  - `POST /v1/smart-edits/{id}/retry` re-queues a failed edit. `POST /v1/smart-edits/{id}/redraft` drafts a new version with other settings (word timing and faces are cached).
+  - The **Smart Edit screen** shows the cuts (nudge either edge by 0.1 s, or remove one), the shots (toggle a punch-in), what was adjusted automatically, preview and final rendering, and the versions (restore any). Edits are checked before they're saved as a new version.
 
 ## Social publishing
 

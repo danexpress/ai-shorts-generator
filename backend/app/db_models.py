@@ -162,6 +162,9 @@ class RenderRecord(Base):
     captions: Mapped[dict | None] = mapped_column(JSON)
     # A burned-in campaign disclosure: {text, start, end} in seconds from the clip start.
     disclosure: Mapped[dict | None] = mapped_column(JSON)
+    # Smart Edit renders: the edit and EDL version this render was made from.
+    editId: Mapped[str | None] = mapped_column("edit_id", String(40))
+    editVersion: Mapped[int | None] = mapped_column("edit_version", Integer)
 
 
 class CaptionTrackRecord(Base):

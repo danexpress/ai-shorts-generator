@@ -1,37 +1,54 @@
-"""Smart Edit API service and the runner that times words and drafts the first EDL.
+"""Smart Edit API service, and the runner that prepares and renders edits.
 
-Creating a Smart Edit queues it; the processing worker's runner aligns the clip's words
-(WhisperX), labels speakers, finds cut candidates and saves version 1, a rule-based
-jump-cut EDL. Every later change is a new, validated version; nothing is overwritten.
+Creating a Smart Edit queues it. The processing worker's runner then:
+1. aligns the clip's words (WhisperX) and labels speakers;
+2. tracks faces for 9:16 reframing;
+3. finds cut candidates and drafts an EDL: by an LLM (hook, keep, emphasis; one AI
+   action) or by rules (jump cuts only), then plans shots (reframing, punch-ins,
+   speaker switching, split screen) and validates it.
+Every change is a new, validated version; nothing is overwritten. Rendering compiles a
+version into one FFmpeg pass: a 480p preview to review, or a 1080x1920 final render
+that becomes a normal render (fingerprinted, checked against the campaign brief).
 """
 
 import hashlib
+import hmac
 import json
 import logging
 import time
 import uuid
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 
+from ..ai_usage import charge_action, record_tokens
 from ..campaigns.db_models import CampaignRecord, CampaignSourceRecord
+from ..campaigns.service import CampaignService, require_render_compliance
 from ..captions.presets import PRESETS
 from ..db_models import ProjectRecord, TranscriptRecord, UploadRecord
 from ..errors import ApiError
-from ..renderer import ffmpeg_path
+from ..renderer import RendererUnavailable, RenderFailed, ffmpeg_path
+from ..rendering import record_render
 from ..social.models import SocialInput
 from ..store import Store
 from ..story import music
+from .compile import QUALITIES
 from .cutfinder import find_cuts
 from .db_models import EditRecord, EditVersionRecord
 from .draft import lighter, rules_edl
-from .edl import EDL, Context, EditRules, validate
+from .edl import EDL, Context, CutMap, EditRules, validate
+from .faces import build_detector, track
+from .llm_draft import draft_with_escalation
+from .render import render_edl
+from .shots import PACING, emphasis_guess, plan_shots
 from .timing import TimingFailed, build_aligner, build_embedder, clip_timing
 
 logger = logging.getLogger(__name__)
 LEASE_MS = 15 * 60_000
 MAX_ATTEMPTS = 3
+PREVIEW_LINK_SECONDS = 1800
 
 Aggressiveness = Literal["off", "light", "medium", "high"]
 Platform = Literal["any", "shorts", "tiktok", "reels"]
@@ -40,6 +57,18 @@ Platform = Literal["any", "shorts", "tiktok", "reels"]
 class SmartEditRequest(SocialInput):
     aggressiveness: Aggressiveness = "medium"
     platform: Platform = "any"
+    # ai: an LLM picks the hook, what to keep and emphasis words (one AI action).
+    draft: Literal["ai", "rules"] = "ai"
+    splitScreen: bool = True
+    shotSeconds: float | None = Field(default=None, ge=1.0, le=10.0)
+
+
+class SmartEditRedraftRequest(SocialInput):
+    aggressiveness: Aggressiveness | None = None
+    platform: Platform | None = None
+    draft: Literal["ai", "rules"] | None = None
+    splitScreen: bool | None = None
+    shotSeconds: float | None = Field(default=None, ge=1.0, le=10.0)
 
 
 class EdlSave(SocialInput):
@@ -49,6 +78,10 @@ class EdlSave(SocialInput):
 
 class EdlCheck(SocialInput):
     edl: dict
+
+
+class SmartEditRenderRequest(SocialInput):
+    quality: Literal["preview", "final"] = "preview"
 
 
 class EdlCheckResult(BaseModel):
@@ -66,6 +99,17 @@ class EditVersionView(BaseModel):
     createdAt: int
 
 
+class SmartEditRenderView(BaseModel):
+    status: Literal["queued", "rendering", "done", "failed"] | None
+    quality: str | None
+    version: int | None
+    error: str | None
+    seconds: float | None
+    renderId: str | None
+    previewVersion: int | None
+    previewUrl: str | None
+
+
 class SmartEditView(BaseModel):
     id: str
     projectId: str
@@ -76,18 +120,32 @@ class SmartEditView(BaseModel):
     error: str | None
     aggressiveness: str
     platform: str
+    draft: str
+    splitScreen: bool
+    shotSeconds: float
     timing: dict | None
+    people: int
     words: list[dict]
     cuts: list[dict]
     version: int
     edl: dict | None
     fixes: list[str]
+    render: SmartEditRenderView
     createdAt: int
     updatedAt: int
 
 
 def edl_hash(edl: dict) -> str:
     return hashlib.sha256(json.dumps(edl, sort_keys=True).encode()).hexdigest()
+
+
+def preview_signature(edit_id: str, expires: int, key: str) -> str:
+    message = f"smart-edit-preview:{edit_id}:{expires}".encode()
+    return hmac.new(key.encode(), message, hashlib.sha256).hexdigest()
+
+
+def preview_dir(settings) -> Path:
+    return (settings.media_dir / "smartedit-previews").resolve()
 
 
 def rules_for(campaign: CampaignRecord | None) -> EditRules:
@@ -143,18 +201,28 @@ def save_version(db, edit: EditRecord, edl: EDL, author, fixes, now, model=None,
     edit.updated_at = now
 
 
-def current_version(db, edit: EditRecord) -> EditVersionRecord | None:
-    if not edit.version:
+def version_record(db, edit: EditRecord, version: int | None = None):
+    number = edit.version if version is None else version
+    if not number:
         return None
     return db.scalar(
         select(EditVersionRecord).where(
-            EditVersionRecord.edit_id == edit.id, EditVersionRecord.version == edit.version
+            EditVersionRecord.edit_id == edit.id, EditVersionRecord.version == number
         )
     )
 
 
-def view(db, edit: EditRecord) -> dict:
-    current = current_version(db, edit)
+def shot_seconds(edit: EditRecord) -> float:
+    return edit.shot_seconds or PACING.get(edit.platform, 2.5)
+
+
+def view(db, edit: EditRecord, settings=None, now_s: float | None = None) -> dict:
+    current = version_record(db, edit)
+    preview_url = None
+    if settings is not None and edit.preview_name and now_s is not None:
+        expires = int(now_s) + PREVIEW_LINK_SECONDS
+        signature = preview_signature(edit.id, expires, settings.media_signing_key)
+        preview_url = f"/v1/smart-edit-previews/{edit.id}?expires={expires}&signature={signature}"
     return {
         "id": edit.id,
         "projectId": edit.project_id,
@@ -165,12 +233,26 @@ def view(db, edit: EditRecord) -> dict:
         "error": edit.error,
         "aggressiveness": edit.aggressiveness,
         "platform": edit.platform,
+        "draft": edit.draft_mode or "rules",
+        "splitScreen": edit.split_screen is not False,
+        "shotSeconds": shot_seconds(edit),
         "timing": edit.timing,
+        "people": len((edit.faces or {}).get("people") or []),
         "words": edit.words or [],
         "cuts": edit.cuts or [],
         "version": edit.version,
         "edl": current.edl if current else None,
         "fixes": current.fixes if current else [],
+        "render": {
+            "status": edit.render_status,
+            "quality": edit.render_quality,
+            "version": edit.render_version,
+            "error": edit.render_error,
+            "seconds": edit.render_seconds,
+            "renderId": edit.render_id,
+            "previewVersion": edit.preview_version,
+            "previewUrl": preview_url,
+        },
         "createdAt": edit.created_at,
         "updatedAt": edit.updated_at,
     }
@@ -182,6 +264,9 @@ class SmartEditService:
 
     def now(self) -> int:
         return int(self.clock() * 1000)
+
+    def view(self, db, edit) -> dict:
+        return view(db, edit, self.settings, self.clock())
 
     def owned(self, db, user_id: str, edit_id: str) -> EditRecord:
         edit = db.get(EditRecord, edit_id)
@@ -212,6 +297,8 @@ class SmartEditService:
             )
             if clip is None:
                 raise ApiError("NOT_FOUND", "Choose a clip from the current suggestions.", 404)
+            if body.draft == "ai":
+                charge_action(db, self.settings, user_id, "smart_edit_draft", now)
             edit = EditRecord(
                 id="sme_" + uuid.uuid4().hex[:24],
                 user_id=user_id,
@@ -221,6 +308,9 @@ class SmartEditService:
                 clip_end=clip["end"],
                 aggressiveness=body.aggressiveness,
                 platform=body.platform,
+                draft_mode=body.draft,
+                split_screen=body.splitScreen,
+                shot_seconds=body.shotSeconds,
                 status="queued",
                 version=0,
                 attempts=0,
@@ -229,11 +319,50 @@ class SmartEditService:
             )
             db.add(edit)
             db.flush()
-            return view(db, edit)
+            return self.view(db, edit)
+
+    def for_clip(self, user_id: str, project_id: str, clip_id: str) -> list[dict]:
+        """This clip's Smart Edits, newest first (at most 10)."""
+        with self.database.transaction() as db:
+            edits = db.scalars(
+                select(EditRecord)
+                .where(
+                    EditRecord.user_id == user_id,
+                    EditRecord.project_id == project_id,
+                    EditRecord.clip_id == clip_id,
+                )
+                .order_by(EditRecord.created_at.desc())
+                .limit(10)
+            )
+            return [self.view(db, e) for e in edits]
 
     def get(self, user_id: str, edit_id: str) -> dict:
         with self.database.transaction() as db:
-            return view(db, self.owned(db, user_id, edit_id))
+            return self.view(db, self.owned(db, user_id, edit_id))
+
+    def redraft(self, user_id: str, edit_id: str, body: SmartEditRedraftRequest) -> dict:
+        """Draft a new version with other settings (word timing and faces are cached)."""
+        now = self.now()
+        with self.database.transaction() as db:
+            edit = self.owned(db, user_id, edit_id)
+            if edit.status not in ("ready", "failed"):
+                raise ApiError("INVALID_STATE", "This Smart Edit is still being prepared.", 409)
+            if edit.render_status in ("queued", "rendering"):
+                raise ApiError("INVALID_STATE", "Wait for the render to finish first.", 409)
+            mode = body.draft or edit.draft_mode or "rules"
+            if mode == "ai":
+                charge_action(db, self.settings, user_id, "smart_edit_draft", now)
+            edit.draft_mode = mode
+            if body.aggressiveness:
+                edit.aggressiveness = body.aggressiveness
+            if body.platform:
+                edit.platform = body.platform
+            if body.splitScreen is not None:
+                edit.split_screen = body.splitScreen
+            if body.shotSeconds is not None:
+                edit.shot_seconds = body.shotSeconds
+            edit.status, edit.error, edit.attempts, edit.updated_at = "queued", None, 0, now
+            return self.view(db, edit)
 
     def check(self, user_id: str, edit_id: str, body: EdlCheck) -> dict:
         with self.database.transaction() as db:
@@ -274,7 +403,7 @@ class SmartEditService:
             if not result.ok:
                 raise ApiError("INVALID_EDIT", " ".join(result.errors)[:2000], 422)
             save_version(db, edit, result.edl, "user", result.fixes, self.now())
-            return view(db, edit)
+            return self.view(db, edit)
 
     def versions(self, user_id: str, edit_id: str) -> list[dict]:
         with self.database.transaction() as db:
@@ -298,18 +427,14 @@ class SmartEditService:
         """Make an earlier version current again (as a new version, re-validated)."""
         with self.database.transaction() as db:
             edit = self.owned(db, user_id, edit_id)
-            old = db.scalar(
-                select(EditVersionRecord).where(
-                    EditVersionRecord.edit_id == edit.id, EditVersionRecord.version == version
-                )
-            )
+            old = version_record(db, edit, version)
             if old is None:
                 raise ApiError("NOT_FOUND", f"Version {version} doesn't exist.", 404)
             result = self.validated(db, edit, old.edl)
             if not result.ok:
                 raise ApiError("INVALID_EDIT", " ".join(result.errors)[:2000], 422)
             save_version(db, edit, result.edl, "user", result.fixes, self.now())
-            return view(db, edit)
+            return self.view(db, edit)
 
     def retry(self, user_id: str, edit_id: str) -> dict:
         with self.database.transaction() as db:
@@ -318,40 +443,114 @@ class SmartEditService:
                 raise ApiError("INVALID_STATE", "Only a failed Smart Edit can be retried.", 409)
             edit.status, edit.error, edit.attempts = "queued", None, 0
             edit.updated_at = self.now()
-            return view(db, edit)
+            return self.view(db, edit)
+
+    def render(self, user_id: str, edit_id: str, body: SmartEditRenderRequest) -> dict:
+        with self.database.transaction() as db:
+            edit = self.owned(db, user_id, edit_id)
+            if edit.status != "ready" or not edit.version:
+                raise ApiError(
+                    "INVALID_STATE", "This Smart Edit has no version to render yet.", 409
+                )
+            if edit.render_status in ("queued", "rendering"):
+                raise ApiError("INVALID_STATE", "A render of this edit is already running.", 409)
+            # Check the brief now, so a final render that would break it fails right away.
+            result = validate(
+                EDL.model_validate(version_record(db, edit).edl),
+                context_for(db, self.settings, edit),
+            )
+            if not result.ok:
+                raise ApiError("INVALID_EDIT", " ".join(result.errors)[:2000], 422)
+            edit.render_status, edit.render_quality = "queued", body.quality
+            edit.render_version, edit.render_error = edit.version, None
+            edit.updated_at = self.now()
+            return self.view(db, edit)
+
+    def preview_file(self, edit_id: str, expires: int, signature: str) -> Path:
+        now = int(self.clock())
+        expected = preview_signature(edit_id, expires, self.settings.media_signing_key)
+        if expires <= now or not hmac.compare_digest(signature, expected):
+            raise ApiError("UNAUTHENTICATED", "This preview link is invalid or expired.", 401)
+        with self.database.transaction() as db:
+            edit = db.get(EditRecord, edit_id)
+            project = db.get(ProjectRecord, edit.project_id) if edit else None
+            if (
+                edit is None
+                or project is None
+                or project.status == "deleted"
+                or not edit.preview_name
+            ):
+                raise ApiError("NOT_FOUND", "Preview not found.", 404)
+            root = preview_dir(self.settings)
+            path = (root / edit.preview_name).resolve()
+        if path.parent != root or not path.is_file():
+            raise ApiError("NOT_FOUND", "Preview not found.", 404)
+        return path
 
 
 class SmartEditRunner:
-    """Times words and drafts version 1 for queued edits (run by the processing worker)."""
+    """Prepares queued edits and renders queued versions (run by the processing worker)."""
 
-    def __init__(self, database, settings, clock=time.time, aligner=None, embedder=None):
+    def __init__(
+        self,
+        database,
+        settings,
+        clock=time.time,
+        aligner=None,
+        embedder=None,
+        detector=None,
+        models=None,
+    ):
         self.database, self.settings, self.clock = database, settings, clock
         self.owner = "smr_" + uuid.uuid4().hex[:20]
-        # None: build lazily from settings; False: don't use one (demo processing).
-        self._aligner, self._embedder = aligner, embedder
+        # None: build lazily from settings; False: don't use one.
+        self._aligner, self._embedder, self._detector = aligner, embedder, detector
+        self._models = models  # callable -> [cheap model, escalation model]
+        self.campaigns = CampaignService(database, settings, clock)
 
     def now(self) -> int:
         return int(self.clock() * 1000)
 
-    def aligner(self):
-        if self._aligner is None:
-            self._aligner = build_aligner(self.settings) or False
-        return self._aligner or None
+    def lazy(self, name, build):
+        value = getattr(self, name)
+        if value is None:
+            value = build(self.settings) or False
+            setattr(self, name, value)
+        return value or None
 
-    def embedder(self):
-        if self._embedder is None:
-            self._embedder = build_embedder(self.settings) or False
-        return self._embedder or None
+    def models(self):
+        if self._models is not None:
+            return self._models()
+        from ..llm_openai import build_llm
 
-    def claim(self) -> str | None:
+        if self.settings.smartedit_model == "demo":
+            return []
+        return [
+            build_llm(
+                self.settings, self.settings.smartedit_model, "low", "default", "Smart Edit", 8000
+            ),
+            build_llm(
+                self.settings,
+                self.settings.smartedit_escalation_model,
+                "medium",
+                "default",
+                "Smart Edit escalation",
+                8000,
+            ),
+        ]
+
+    def claim(self) -> tuple[str, str] | None:
         now = self.now()
         with self.database.transaction() as db:
+            expired = or_(EditRecord.lease_until.is_(None), EditRecord.lease_until <= now)
             edit = db.scalar(
                 select(EditRecord)
                 .where(
                     or_(
                         EditRecord.status == "queued",
-                        (EditRecord.status == "timing") & (EditRecord.lease_until <= now),
+                        (EditRecord.status == "timing") & expired,
+                        EditRecord.render_status == "queued",
+                        (EditRecord.render_status == "rendering") & expired,
                     )
                 )
                 .order_by(EditRecord.updated_at)
@@ -359,19 +558,30 @@ class SmartEditRunner:
             )
             if edit is None:
                 return None
-            edit.status, edit.attempts = "timing", edit.attempts + 1
+            kind = "prepare" if edit.status in ("queued", "timing") else "render"
+            if kind == "prepare":
+                edit.status = "timing"
+            else:
+                edit.render_status = "rendering"
+            edit.attempts += 1
             edit.lease_owner, edit.lease_until = self.owner, now + LEASE_MS
-            return edit.id
+            return edit.id, kind
 
     def run_once(self) -> bool:
-        edit_id = self.claim()
-        if edit_id is None:
+        claimed = self.claim()
+        if claimed is None:
             return False
+        edit_id, kind = claimed
         try:
-            self.prepare(edit_id)
+            if kind == "prepare":
+                self.prepare(edit_id)
+            else:
+                self.render_one(edit_id)
         except Exception as exc:
-            logger.exception("Smart Edit %s failed", edit_id)
-            self.fail(edit_id, str(exc) if isinstance(exc, TimingFailed | ApiError) else None)
+            logger.exception("Smart Edit %s failed (%s)", edit_id, kind)
+            known = isinstance(exc, TimingFailed | ApiError | RenderFailed | RendererUnavailable)
+            message = (exc.message if isinstance(exc, ApiError) else str(exc)) if known else None
+            self.fail(edit_id, kind, message)
         return True
 
     def run(self, limit: int | None = None) -> int:
@@ -380,29 +590,42 @@ class SmartEditRunner:
             done += 1
         return done
 
-    def fail(self, edit_id: str, message: str | None) -> None:
+    def fail(self, edit_id: str, kind: str, message: str | None) -> None:
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)
             if edit is None or edit.lease_owner != self.owner:
                 return
             retry = message is None and edit.attempts < MAX_ATTEMPTS
-            edit.status = "queued" if retry else "failed"
-            edit.error = None if retry else (message or "Smart Edit could not prepare this clip.")
+            text = message or "Smart Edit could not finish this step."
+            if kind == "prepare":
+                edit.status = "queued" if retry else "failed"
+                edit.error = None if retry else text
+            else:
+                edit.render_status = "queued" if retry else "failed"
+                edit.render_error = None if retry else text
             edit.lease_owner = edit.lease_until = None
             edit.updated_at = self.now()
 
+    def source_of(self, db, project) -> Path | None:
+        upload = db.scalar(select(UploadRecord).where(UploadRecord.projectId == project.id))
+        root = (self.settings.media_dir / "sources").resolve()
+        source = (root / upload.storedName).resolve() if upload and upload.storedName else None
+        if source is None or source.parent != root or not source.is_file():
+            return None
+        return source
+
+    # ---------- preparing ----------
+
     def prepare(self, edit_id: str) -> None:
+        demo = self.settings.processing_mode == "demo"
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)
             project = db.get(ProjectRecord, edit.project_id)
             transcript = db.get(TranscriptRecord, edit.project_id)
-            upload = db.scalar(select(UploadRecord).where(UploadRecord.projectId == project.id))
             if transcript is None:
                 raise ApiError("INVALID_STATE", "The transcript is no longer available.", 409)
-            root = (self.settings.media_dir / "sources").resolve()
-            source = (root / upload.storedName).resolve() if upload and upload.storedName else None
-            demo = self.settings.processing_mode == "demo"
-            if not demo and (source is None or source.parent != root or not source.is_file()):
+            source = self.source_of(db, project)
+            if source is None and not demo:
                 raise ApiError("ASSET_EXPIRED", "The source video is no longer available.", 410)
             args = {
                 "source": source,
@@ -420,49 +643,221 @@ class SmartEditRunner:
                 "height": project.height or None,
                 "fps": project.fps or None,
             }
-        aligner = None if demo else self.aligner()
-        embedder = None if demo else self.embedder()
+            mode, user_id = edit.draft_mode or "rules", edit.user_id
+        real = not demo and source is not None
+        ffmpeg = ffmpeg_path(self.settings.ffmpeg_binary)
         timing = clip_timing(
             self.settings,
-            ffmpeg=ffmpeg_path(self.settings.ffmpeg_binary),
-            aligner=aligner,
-            embedder=embedder,
-            audio=not demo,
+            ffmpeg=ffmpeg,
+            aligner=self.lazy("_aligner", build_aligner) if real else None,
+            embedder=self.lazy("_embedder", build_embedder) if real else None,
+            audio=real,
             **args,
         )
+        faces = None
+        detector = self.lazy("_detector", build_detector) if real else None
+        if detector is not None and meta["width"] and meta["height"]:
+            try:
+                faces = track(
+                    self.settings,
+                    source=source,
+                    source_digest=args["source_digest"],
+                    start=edit.clip_start,
+                    end=edit.clip_end,
+                    width=meta["width"],
+                    height=meta["height"],
+                    ffmpeg=ffmpeg,
+                    detector=detector,
+                )
+            except Exception as exc:  # noqa: BLE001 - framing falls back to the centre
+                logger.warning("Face tracking failed for %s: %s", edit_id, exc)
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)
             if edit is None or edit.lease_owner != self.owner:
                 return
-            edit.words, edit.timing = timing.words, timing.public()
-            cuts = find_cuts(timing.words, edit.clip_start, edit.clip_end, edit.aggressiveness)
-            edit.cuts = [c.public() for c in cuts]
-            ctx = context_for(db, self.settings, edit)
-            level, result = edit.aggressiveness, None
-            while level is not None:
-                draft = rules_edl(
-                    **meta,
-                    start=edit.clip_start,
-                    end=edit.clip_end,
-                    words=timing.words,
-                    aggressiveness=level,
-                    platform=edit.platform,
+            edit.words, edit.timing, edit.faces = timing.words, timing.public(), faces
+            cuts = [
+                c.public()
+                for c in find_cuts(
+                    timing.words, edit.clip_start, edit.clip_end, edit.aggressiveness
                 )
-                result = validate(draft, ctx)
-                if result.ok:
-                    break
-                level = lighter(level)
-            if result is None or not result.ok:
-                edit.status = "failed"
-                edit.error = " ".join(result.errors if result else ["No usable edit."])[:2000]
+            ]
+            edit.cuts = cuts
+            ctx = context_for(db, self.settings, edit)
+            base = {"source": dict(meta), "platform": edit.platform}
+            aggressiveness, platform = edit.aggressiveness, edit.platform
+            pacing = shot_seconds(edit)
+            split = edit.split_screen is not False
+        result, author, model_used, fixes, models = None, "rules", None, [], []
+        if not ctx.rules.allow_edits:
+            aggressiveness = "off"
+            fixes.append("The brief bans edits, so the clip is kept whole (no cuts or zooms).")
+        if mode == "ai":
+            models = self.models()
+            result, model_used, used = draft_with_escalation(
+                models, timing.words, cuts, ctx, base, aggressiveness
+            )
+            models = used
+            if result is None:
+                fixes.append(
+                    f"The AI draft wasn't usable ({model_used[:300]}); used the rule-based draft."
+                )
+                model_used = None
             else:
-                fixes = list(result.fixes)
-                if level != edit.aggressiveness:
+                author = "ai"
+        level = aggressiveness
+        while result is None and level is not None:
+            draft = rules_edl(
+                **meta,
+                start=edit.clip_start,
+                end=edit.clip_end,
+                words=timing.words,
+                aggressiveness=level,
+                platform=platform,
+            )
+            candidate = validate(draft, ctx)
+            if candidate.ok:
+                result = candidate
+                if level != aggressiveness:
                     fixes.append(
-                        f'Used "{level}" cuts: "{edit.aggressiveness}" made the clip too short '
-                        "for the brief."
+                        f'Used "{level}" cuts: "{aggressiveness}" made the clip too short for the brief.'
                     )
-                save_version(db, edit, result.edl, "rules", fixes, self.now())
-                edit.status, edit.error = "ready", None
+                break
+            level = lighter(level)
+        with self.database.transaction() as db:
+            edit = db.get(EditRecord, edit_id)
+            if edit is None or edit.lease_owner != self.owner:
+                return
+            cost = 0.0
+            for model in models:
+                usage = getattr(model, "usage", None)
+                record_tokens(db, user_id, "smart_edit_draft", usage, self.now())
+                cost += getattr(usage, "cost", 0) or 0
+            if result is None:
+                edit.status = "failed"
+                edit.error = "No edit of this clip fits the brief's length."
+            else:
+                edl = result.edl
+                edl.meta.shot_seconds, edl.meta.split_screen = pacing, split
+                emphasis = set(edl.subtitles.emphasis) or emphasis_guess(timing.words)
+                if ctx.rules.allow_edits:
+                    edl.shots = plan_shots(edl, timing.words, faces, emphasis)
+                else:  # no punch-ins: reframing only
+                    edl.shots = [
+                        shot.model_copy(
+                            update={"framing": shot.framing.model_copy(update={"zoom": 1.0})}
+                        )
+                        for shot in plan_shots(edl, timing.words, faces, set())
+                    ]
+                final = validate(edl, ctx)
+                if not final.ok:  # shots never break a valid edit; keep the unshot one
+                    final = result
+                    fixes.append("Shot planning was skipped: " + " ".join(final.errors)[:300])
+                save_version(
+                    db,
+                    edit,
+                    final.edl,
+                    author,
+                    fixes + final.fixes,
+                    self.now(),
+                    model_used,
+                    round(cost, 6),
+                )
+                edit.status, edit.error, edit.attempts = "ready", None, 0
             edit.lease_owner = edit.lease_until = None
             edit.updated_at = self.now()
+
+    # ---------- rendering ----------
+
+    def render_one(self, edit_id: str) -> None:
+        with self.database.transaction() as db:
+            edit = db.get(EditRecord, edit_id)
+            project = db.get(ProjectRecord, edit.project_id)
+            if project is None or project.status == "deleted":
+                raise ApiError("NOT_FOUND", "The source project was deleted.", 404)
+            record = version_record(db, edit, edit.render_version)
+            edl = EDL.model_validate(record.edl)
+            result = validate(edl, context_for(db, self.settings, edit))
+            if not result.ok:
+                raise ApiError("INVALID_EDIT", " ".join(result.errors)[:2000], 422)
+            edl = result.edl
+            duration = CutMap(edl.segments).duration
+            quality = QUALITIES[edit.render_quality or "preview"]
+            source = self.source_of(db, project)
+            if source is None:
+                raise ApiError("ASSET_EXPIRED", "The source video is no longer available.", 410)
+            campaign = campaign_of(db, project.id)
+            burn = bool(campaign) and campaign.disclosure_placement in ("on_screen", "both")
+            clip = {"id": edit.clip_id, "start": 0.0, "end": duration}
+            if quality.name == "final":
+                require_render_compliance(self.campaigns, db, project, clip, burn)
+            disclosure = None
+            if burn and campaign.disclosure_text:
+                end = round(min(campaign.disclosure_seconds, duration), 3)
+                disclosure = {"text": campaign.disclosure_text, "start": 0.0, "end": end}
+            words, version = edit.words or [], edit.render_version
+        if quality.name == "preview":
+            root = preview_dir(self.settings)
+            name = f"{edit_id}-v{version}.mp4"
+            seconds, _ = render_edl(
+                self.settings, edl, words, source, root / name, quality, disclosure
+            )
+            with self.database.transaction() as db:
+                edit = db.get(EditRecord, edit_id)
+                if edit is None or edit.lease_owner != self.owner:
+                    (root / name).unlink(missing_ok=True)
+                    return
+                old = edit.preview_name
+                edit.preview_name, edit.preview_version = name, version
+                self.done(edit, seconds)
+            if old and old != name:
+                (root / old).unlink(missing_ok=True)
+            return
+        render_id = "rnd_" + uuid.uuid4().hex
+        root = (self.settings.media_dir / "renders").resolve()
+        destination = root / (render_id + ".mp4")
+        seconds, snapshot = render_edl(
+            self.settings, edl, words, source, destination, quality, disclosure
+        )
+        with self.database.transaction() as db:
+            edit = db.get(EditRecord, edit_id)
+            project = db.get(ProjectRecord, edit.project_id) if edit else None
+            if edit is None or project is None or edit.lease_owner != self.owner:
+                destination.unlink(missing_ok=True)
+                return
+            starts = [s.start for s in edl.segments]
+            ends = [s.end for s in edl.segments]
+            record_render(
+                db,
+                self.settings,
+                render_id=render_id,
+                project=project,
+                user_id=edit.user_id,
+                clip={
+                    "id": edit.clip_id,
+                    "start": min(starts),
+                    "end": max(ends),
+                    "duration": duration,
+                    "hook": "",
+                },
+                destination=destination,
+                resolution=1080,
+                framing="smart",
+                captions=snapshot,
+                disclosure=disclosure,
+                now=self.now(),
+                filename_suffix=f"-smart-v{version}",
+                source_ranges=[[s.start, s.end] for s in edl.segments],
+                edit_id=edit.id,
+                edit_version=version,
+            )
+            project.renderCount += 1
+            edit.render_id = render_id
+            self.done(edit, seconds)
+
+    def done(self, edit: EditRecord, seconds: float) -> None:
+        edit.render_status, edit.render_error = "done", None
+        edit.render_seconds = round(seconds, 2)
+        edit.lease_owner = edit.lease_until = None
+        edit.attempts = 0
+        edit.updated_at = self.now()

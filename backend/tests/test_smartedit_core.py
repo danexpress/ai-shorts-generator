@@ -555,7 +555,7 @@ def test_a_brief_that_bans_edits_keeps_the_clip_whole(client, headers, clock, da
     SmartEditRunner(database, settings, clock).run()
     edit = client.get(f"/v1/smart-edits/{created['id']}", headers=headers).json()
     assert edit["status"] == "ready" and len(edit["edl"]["segments"]) == 1
-    assert any('Used "light" cuts' in f for f in edit["fixes"])  # high and medium cut pauses
+    assert any("bans edits" in f for f in edit["fixes"])
     assert len(edit["cuts"]) > 5  # the candidates are still listed for the creator
 
 

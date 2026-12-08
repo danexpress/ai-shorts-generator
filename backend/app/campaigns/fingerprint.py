@@ -74,11 +74,25 @@ def frames_match(a: list[str], b: list[str]) -> bool:
     return False
 
 
+def ranges_of(record) -> list[tuple[float, float]]:
+    """The source stretches a render shows (a Smart Edit can use several)."""
+    ranges = getattr(record, "source_ranges", None)
+    if ranges:
+        return [(float(a), float(b)) for a, b in ranges]
+    return [(record.source_start, record.source_end)]
+
+
 def ranges_overlap(a, b) -> bool:
+    """Same footage: the shared seconds are at least OVERLAP of the shorter render's."""
     if a.project_id != b.project_id:
         return False
-    overlap = min(a.source_end, b.source_end) - max(a.source_start, b.source_start)
-    shorter = min(a.source_end - a.source_start, b.source_end - b.source_start)
+    mine, theirs = ranges_of(a), ranges_of(b)
+    overlap = sum(
+        max(0.0, min(x_end, y_end) - max(x_start, y_start))
+        for x_start, x_end in mine
+        for y_start, y_end in theirs
+    )
+    shorter = min(sum(e - s for s, e in mine), sum(e - s for s, e in theirs))
     return shorter > 0 and overlap >= OVERLAP * shorter
 
 

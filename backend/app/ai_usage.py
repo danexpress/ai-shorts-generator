@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from .db_models import AiUsageRecord, UserRecord
 from .errors import ApiError
 
-ACTION_KINDS = ("regenerate_moments", "story_script", "story_preview")
+ACTION_KINDS = ("regenerate_moments", "story_script", "story_preview", "smart_edit_draft")
 
 
 def oid() -> str:

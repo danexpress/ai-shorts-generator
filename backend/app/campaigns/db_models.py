@@ -107,6 +107,8 @@ class ClipFingerprintRecord(Base):
     project_id: Mapped[str] = mapped_column(String(40), index=True)
     source_start: Mapped[float] = mapped_column(Float)
     source_end: Mapped[float] = mapped_column(Float)
+    # Smart Edits keep several stretches: [[start, end], …]. None: just start–end.
+    source_ranges: Mapped[list | None] = mapped_column(JSON)
     hashes: Mapped[list] = mapped_column(JSON)  # 64-bit dHash per second, as hex
     created_at: Mapped[int] = mapped_column(BigInteger)
 

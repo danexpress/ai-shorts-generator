@@ -65,6 +65,10 @@ class Framing(Strict):
     zoom: float = Field(default=1.0, ge=1.0, le=1.6)
     cx: float = Field(default=0.5, ge=0.0, le=1.0)  # crop centre, fraction of source width
     cy: float = Field(default=0.5, ge=0.0, le=1.0)
+    # split: the second speaker's crop centre (bottom half); cx/cy is the top half.
+    cx2: float | None = Field(default=None, ge=0.0, le=1.0)
+    cy2: float | None = Field(default=None, ge=0.0, le=1.0)
+    # smooth: pan from the previous shot's position (same zoom) instead of cutting.
     ease: Literal["cut", "smooth"] = "cut"
 
 
@@ -113,6 +117,8 @@ class Meta(Strict):
     aggressiveness: Literal["off", "light", "medium", "high"] = "medium"
     platform: Literal["any", "shorts", "tiktok", "reels"] = "any"
     montage: bool = False
+    shot_seconds: float = Field(default=2.5, ge=1.0, le=10.0)  # average shot length target
+    split_screen: bool = True  # stack both speakers when they trade lines quickly
     notes: str | None = Field(default=None, max_length=1000)
 
 
@@ -331,12 +337,23 @@ def validate(edl: EDL, ctx: Context) -> Result:
                 errors.append(f"A shot in segment {shot.segment} targets a speaker but names none.")
             elif ctx.speakers is not None and framing.speaker not in ctx.speakers:
                 errors.append(f"Speaker {framing.speaker!r} doesn't speak in this clip.")
-        half_w, half_h = crop_half_size(edl, framing.zoom)
+        if framing.target == "split" and (framing.cx2 is None or framing.cy2 is None):
+            errors.append(f"A split shot in segment {shot.segment} needs both speakers' positions.")
+        half_w, half_h = crop_half_size(edl, framing.zoom, split=framing.target == "split")
         cx = min(max(framing.cx, half_w), 1 - half_w)
         cy = min(max(framing.cy, half_h), 1 - half_h)
-        if (round(cx, 4), round(cy, 4)) != (round(framing.cx, 4), round(framing.cy, 4)):
+        moved = (round(cx, 4), round(cy, 4)) != (round(framing.cx, 4), round(framing.cy, 4))
+        framing.cx, framing.cy = round(cx, 4), round(cy, 4)
+        if framing.cx2 is not None and framing.cy2 is not None:
+            cx2 = min(max(framing.cx2, half_w), 1 - half_w)
+            cy2 = min(max(framing.cy2, half_h), 1 - half_h)
+            moved |= (round(cx2, 4), round(cy2, 4)) != (
+                round(framing.cx2, 4),
+                round(framing.cy2, 4),
+            )
+            framing.cx2, framing.cy2 = round(cx2, 4), round(cy2, 4)
+        if moved:
             fixes.append(f"A shot in segment {shot.segment} was moved to stay inside the frame.")
-            framing.cx, framing.cy = round(cx, 4), round(cy, 4)
         shots.append(shot)
     order = {s.id: i for i, s in enumerate(edl.segments)}
     edl.shots = sorted(shots, key=lambda s: (order[s.segment], s.at))
@@ -395,12 +412,13 @@ def validate(edl: EDL, ctx: Context) -> Result:
     return Result(None if errors else edl, fixes, errors)
 
 
-def crop_half_size(edl: EDL, zoom: float) -> tuple[float, float]:
-    """Half the crop window, as fractions of the source frame, for a 9:16 fill at `zoom`."""
+def crop_half_size(edl: EDL, zoom: float, split: bool = False) -> tuple[float, float]:
+    """Half the crop window, as fractions of the source frame, for a 9:16 fill at `zoom`
+    (or for one half of a split screen, 9:8)."""
     width, height = edl.source.width, edl.source.height
     if not width or not height:
         return 0.5 / zoom, 0.5 / zoom
-    target = edl.canvas.width / edl.canvas.height
+    target = edl.canvas.width / (edl.canvas.height / 2 if split else edl.canvas.height)
     if width / height > target:  # wider source: full height, a slice of the width
         crop_w, crop_h = height * target / width, 1.0
     else:

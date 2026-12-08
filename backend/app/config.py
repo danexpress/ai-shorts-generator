@@ -300,6 +300,19 @@ class Settings:
             in {"1", "true", "yes", "on"}
         )
     )
+    # Smart Edit drafting: a cheap model, escalated once when its EDL fails validation.
+    smartedit_model: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_MODEL", "claude-haiku-5-5").strip()
+    )
+    smartedit_escalation_model: str = field(
+        default_factory=lambda: os.environ.get(
+            "SMARTEDIT_ESCALATION_MODEL", "claude-sonnet-5-5"
+        ).strip()
+    )
+    # Shared folder for downloaded vision models (face detector); empty: ~/.cache/…
+    smartedit_models_dir: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_MODELS_DIR", "").strip()
+    )
     # How often the API deletes expired sources, renders and analyses (0 turns it off).
     retention_interval_seconds: float = field(
         default_factory=lambda: float(os.environ.get("RETENTION_INTERVAL_SECONDS", "300"))

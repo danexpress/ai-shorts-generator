@@ -1850,6 +1850,16 @@
               v.renderingId ? "Rendering your Short…" : "Render Short",
             ),
             h(
+              Button,
+              {
+                className: "wide",
+                icon: "spark",
+                onClick: v.openSmartEdit,
+                disabled: !!v.renderingId || v.sourceExpired,
+              },
+              "Smart Edit: jump cuts, reframing & zooms",
+            ),
+            h(
               "p",
               { role: v.renderingId ? "status" : undefined },
               v.sourceExpired
@@ -2657,6 +2667,7 @@
       schedule: root.ShortsScheduleUI.Schedule,
       report: root.ShortsReportUI.Report,
       ops: root.ShortsOpsUI.Ops,
+      smartEdit: root.ShortsSmartEditUI.SmartEdit,
       campaign: root.ShortsCampaignUI.CampaignDetail,
       campaignEdit: root.ShortsCampaignUI.CampaignEdit,
       stories: root.ShortsStoryUI.StoryList,

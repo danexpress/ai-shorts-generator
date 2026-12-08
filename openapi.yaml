@@ -4594,6 +4594,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags:
+      - Smart Edit
+      summary: For Clip
+      description: This clip's Smart Edits, newest first.
+      operationId: listSmartEdits
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: clip_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Clip Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SmartEditView'
+                title: Response Listsmartedits
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /v1/smart-edits/{id}:
     get:
       tags:
@@ -4821,6 +4864,132 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edits/{id}/redraft:
+    post:
+      tags:
+      - Smart Edit
+      summary: Redraft
+      description: Draft a new version with other settings (an AI draft uses one AI action).
+      operationId: redraftSmartEdit
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SmartEditRedraftRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartEditView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edits/{id}/render:
+    post:
+      tags:
+      - Smart Edit
+      summary: Render
+      description: 'Render the current version: a 480p preview, or the final 1080x1920 render.'
+      operationId: renderSmartEdit
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SmartEditRenderRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartEditView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edit-previews/{id}:
+    get:
+      tags:
+      - Smart Edit
+      summary: Stream Preview
+      operationId: streamSmartEditPreview
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: expires
+        in: query
+        required: true
+        schema:
+          type: integer
+          title: Expires
+      - name: signature
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Signature
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security: []
 components:
   securitySchemes:
     bearerAuth:
@@ -10565,6 +10734,23 @@ components:
           - reels
           title: Platform
           default: any
+        draft:
+          type: string
+          enum:
+          - ai
+          - rules
+          title: Draft
+          default: ai
+        splitScreen:
+          type: boolean
+          title: Splitscreen
+          default: true
+        shotSeconds:
+          title: Shotseconds
+          type: number
+          maximum: 10.0
+          minimum: 1.0
+          nullable: true
       additionalProperties: false
       type: object
       title: SmartEditRequest
@@ -10603,11 +10789,23 @@ components:
         platform:
           type: string
           title: Platform
+        draft:
+          type: string
+          title: Draft
+        splitScreen:
+          type: boolean
+          title: Splitscreen
+        shotSeconds:
+          type: number
+          title: Shotseconds
         timing:
           title: Timing
           additionalProperties: true
           type: object
           nullable: true
+        people:
+          type: integer
+          title: People
         words:
           items:
             additionalProperties: true
@@ -10633,6 +10831,8 @@ components:
             type: string
           type: array
           title: Fixes
+        render:
+          $ref: '#/components/schemas/SmartEditRenderView'
         createdAt:
           type: integer
           title: Createdat
@@ -10650,15 +10850,122 @@ components:
       - error
       - aggressiveness
       - platform
+      - draft
+      - splitScreen
+      - shotSeconds
       - timing
+      - people
       - words
       - cuts
       - version
       - edl
       - fixes
+      - render
       - createdAt
       - updatedAt
       title: SmartEditView
+    SmartEditRenderView:
+      properties:
+        status:
+          title: Status
+          type: string
+          enum:
+          - queued
+          - rendering
+          - done
+          - failed
+          nullable: true
+        quality:
+          title: Quality
+          type: string
+          nullable: true
+        version:
+          title: Version
+          type: integer
+          nullable: true
+        error:
+          title: Error
+          type: string
+          nullable: true
+        seconds:
+          title: Seconds
+          type: number
+          nullable: true
+        renderId:
+          title: Renderid
+          type: string
+          nullable: true
+        previewVersion:
+          title: Previewversion
+          type: integer
+          nullable: true
+        previewUrl:
+          title: Previewurl
+          type: string
+          nullable: true
+      type: object
+      required:
+      - status
+      - quality
+      - version
+      - error
+      - seconds
+      - renderId
+      - previewVersion
+      - previewUrl
+      title: SmartEditRenderView
+    SmartEditRedraftRequest:
+      properties:
+        aggressiveness:
+          title: Aggressiveness
+          type: string
+          enum:
+          - 'off'
+          - light
+          - medium
+          - high
+          nullable: true
+        platform:
+          title: Platform
+          type: string
+          enum:
+          - any
+          - shorts
+          - tiktok
+          - reels
+          nullable: true
+        draft:
+          title: Draft
+          type: string
+          enum:
+          - ai
+          - rules
+          nullable: true
+        splitScreen:
+          title: Splitscreen
+          type: boolean
+          nullable: true
+        shotSeconds:
+          title: Shotseconds
+          type: number
+          maximum: 10.0
+          minimum: 1.0
+          nullable: true
+      additionalProperties: false
+      type: object
+      title: SmartEditRedraftRequest
+    SmartEditRenderRequest:
+      properties:
+        quality:
+          type: string
+          enum:
+          - preview
+          - final
+          title: Quality
+          default: preview
+      additionalProperties: false
+      type: object
+      title: SmartEditRenderRequest
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

@@ -1,6 +1,16 @@
 """Smart Edit tables (additive)."""
 
-from sqlalchemy import JSON, BigInteger, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db_models import Base
@@ -27,6 +37,20 @@ class EditRecord(Base):
     timing: Mapped[dict | None] = mapped_column(JSON)  # method, approximate, speakers, notes
     cuts: Mapped[list | None] = mapped_column(JSON)  # cut candidates
     version: Mapped[int] = mapped_column(Integer)  # current EDL version (0: none yet)
+    # rules | ai (an LLM drafts hook, keep and emphasis; one AI action per draft)
+    draft_mode: Mapped[str | None] = mapped_column(String(10))
+    shot_seconds: Mapped[float | None] = mapped_column(Float)  # pacing; None: platform's
+    split_screen: Mapped[bool | None] = mapped_column(Boolean)
+    faces: Mapped[dict | None] = mapped_column(JSON)  # {samples, people} for reframing
+    # Rendering: queued | rendering | done | failed, for one quality and EDL version.
+    render_status: Mapped[str | None] = mapped_column(String(20), index=True)
+    render_quality: Mapped[str | None] = mapped_column(String(10))
+    render_version: Mapped[int | None] = mapped_column(Integer)
+    render_error: Mapped[str | None] = mapped_column(Text)
+    render_seconds: Mapped[float | None] = mapped_column(Float)
+    render_id: Mapped[str | None] = mapped_column(String(40))  # the latest final render
+    preview_name: Mapped[str | None] = mapped_column(String(80))
+    preview_version: Mapped[int | None] = mapped_column(Integer)
     attempts: Mapped[int] = mapped_column(Integer)
     lease_owner: Mapped[str | None] = mapped_column(String(40))
     lease_until: Mapped[int | None] = mapped_column(BigInteger)
