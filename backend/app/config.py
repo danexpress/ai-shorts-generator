@@ -288,6 +288,18 @@ class Settings:
     ai_monthly_actions: int = field(
         default_factory=lambda: int(os.environ.get("AI_MONTHLY_ACTIONS", "100"))
     )
+    # Smart Edit word timing: "whisperx" forced alignment (needs `uv sync --extra smartedit`),
+    # or "" for Whisper's own word times (marked approximate).
+    smartedit_align: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_ALIGN", "whisperx").strip().lower()
+    )
+    # Label who is speaking (SpeechBrain speaker embeddings + clustering, no HF token).
+    smartedit_diarize: bool = field(
+        default_factory=lambda: (
+            os.environ.get("SMARTEDIT_DIARIZE", "true").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
+    )
     # How often the API deletes expired sources, renders and analyses (0 turns it off).
     retention_interval_seconds: float = field(
         default_factory=lambda: float(os.environ.get("RETENTION_INTERVAL_SECONDS", "300"))

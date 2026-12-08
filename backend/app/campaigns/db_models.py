@@ -50,6 +50,12 @@ class CampaignRecord(Base):
     budget_remaining_usd: Mapped[float | None] = mapped_column(Float)
     budget_alert_below_usd: Mapped[float | None] = mapped_column(Float)
     budget_updated_at: Mapped[int | None] = mapped_column(BigInteger)
+    # Smart Edit: what the brief allows. True unless the brief bans it.
+    allow_broll: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_stock: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_ai_images: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_edits: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_music: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
 

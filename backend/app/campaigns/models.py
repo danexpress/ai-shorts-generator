@@ -32,6 +32,11 @@ CAMPAIGN_FIELDS = (
     "max_seconds",
     "pre_approval",
     "repost_limit",
+    "allow_broll",
+    "allow_stock",
+    "allow_ai_images",
+    "allow_edits",
+    "allow_music",
 )
 
 
@@ -65,6 +70,12 @@ class CampaignBody(SocialInput):
     max_seconds: float | None = Field(default=None, ge=1, le=600)
     pre_approval: bool = False
     repost_limit: int = Field(default=1, ge=1, le=100)
+    # Smart Edit: what the brief allows; each is on unless the brief bans it.
+    allow_broll: bool = True  # B-roll and overlays of any kind
+    allow_stock: bool = True  # stock video and photos
+    allow_ai_images: bool = True  # AI-generated imagery
+    allow_edits: bool = True  # jump cuts, reordering and punch-in zooms
+    allow_music: bool = True  # added background music
     status: CampaignStatus = "draft"
     notes: str | None = Field(default=None, max_length=10_000)
     brief: str | None = Field(default=None, max_length=50_000)

@@ -54,8 +54,15 @@ class WhisperXAligner:
                     "words": [
                         {
                             **original,
-                            "start": round(new.get("start", original["start"]), 3),
-                            "end": round(new.get("end", original["end"]), 3),
+                            "start": round(float(new.get("start", original["start"])), 3),
+                            "end": round(float(new.get("end", original["end"])), 3),
+                            # Alignment confidence (0-1); None when the word kept its
+                            # transcription timing (numbers, symbols).
+                            "confidence": (
+                                round(float(new["score"]), 3)
+                                if new.get("score") is not None
+                                else None
+                            ),
                         }
                         for original, new in zip(segment["words"], words)
                     ],

@@ -476,6 +476,42 @@ A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make fa
 - `GET /v1/factory` shows folders, footage, clips per stage (including QA passed/discarded) and today's spend; `GET /v1/factory/projects/{id}/moments` lists moments with their variants and QA status.
 - **Hard rules** in tests: no browser automation, anti-detect, proxy or account-farm code (`tests/test_no_engagement.py`), plus the Clipper Mode posting gate.
 
+## Smart Edit
+
+Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phase 1 of 6 is built: word timing, speaker labels, cut candidates and the EDL core. Install with `uv sync --extra smartedit` (included in `make install` / `make run`).
+
+- **Start one:** `POST /v1/projects/{id}/clips/{clipId}/smart-edits {aggressiveness: off|light|medium|high, platform}`. The processing worker then:
+  1. re-aligns only that clip's words with WhisperX (`SMARTEDIT_ALIGN=whisperx`, the default) and records each word's confidence. Without WhisperX the transcript's timing is used and marked approximate;
+  2. labels speakers (`SMARTEDIT_DIARIZE=true`) with SpeechBrain's ECAPA speaker model and clustering. The model is downloaded once and needs no account or token. pyannote (WhisperX's own diarizer) isn't used because the WhisperX release that installs here needs pyannote 3.x, which fails with this torch/torchaudio;
+  3. finds cut candidates: silences, fillers ("um", "uh", plus "like" and "you know" only when used as fillers) and false starts (a repeated phrase or a cut-off word);
+  4. saves version 1: a jump-cut EDL at the chosen aggressiveness. If that makes the clip shorter than the brief allows, a gentler level is used and the reason recorded.
+
+  Timings are cached by source, range and transcript revision (`MEDIA_DIR/smartedit-cache/`).
+- **The EDL** has these parts:
+  - `segments` (source in/out, played in list order);
+  - `shots` (framing and zoom per segment);
+  - `overlays` (asset, output time, style, position, transition);
+  - `subtitles` (style, emphasis, emoji);
+  - `audio` (fades at cuts, music, target loudness);
+  - `meta`.
+
+  Words stay in source time. The cut map (`CutMap`) converts them to output time, so subtitles stay right after any re-cut.
+- **Validation** runs on every draft and save.
+  - It fixes small problems and records what it changed: cuts through a word snap to its edge, dead air before the first word is trimmed, framing stays inside the frame, and overlays whose asset is gone are dropped.
+  - It rejects structural ones:
+    - footage outside the source, or used twice;
+    - segments out of order (unless `meta.montage`, which must open with a hook of at most 3 s);
+    - a length outside the brief;
+    - unknown segments or speakers;
+    - overlays without a recorded licence, or clashing with each other;
+    - unknown subtitle styles or music;
+    - anything the campaign bans.
+- **Campaign rules:** campaigns now have `allow_broll`, `allow_stock`, `allow_ai_images`, `allow_edits` and `allow_music`. Each is true unless the brief bans it, and brief extraction sets them. A ban blocks any EDL containing that element.
+- **Editing and versions:**
+  - `PUT /v1/smart-edits/{id}/edl {edl, baseVersion}` saves a new version (409 if someone saved first). `POST /v1/smart-edits/{id}/check` validates without saving.
+  - `GET /v1/smart-edits/{id}/versions` lists versions, and `POST …/versions/{n}/restore` makes an old one current again.
+  - `POST /v1/smart-edits/{id}/retry` re-queues a failed edit.
+
 ## Social publishing
 
 Connect accounts under **Settings → Social Accounts**, then open a rendered Short and choose **Review & publish**. YouTube, TikTok, X and Instagram use separate official API adapters, encrypted user OAuth tokens and independent persistent publishing jobs, posted now or at a scheduled time. Start `make worker` in a second terminal using the same environment, database and media directory as `make run`. Platforms default disabled until configured.

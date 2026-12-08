@@ -13,6 +13,7 @@ from sqlalchemy.schema import CreateTable
 from .campaigns import db_models as campaign_models  # noqa: F401
 from .db_models import Base, DatabaseState
 from .factory import db_models as factory_models  # noqa: F401
+from .smartedit import db_models as smartedit_models  # noqa: F401
 from .social import db_models as social_models  # noqa: F401
 
 
@@ -95,6 +96,12 @@ class Database:
                 ("budget_remaining_usd", "FLOAT"),
                 ("budget_alert_below_usd", "FLOAT"),
                 ("budget_updated_at", "BIGINT"),
+                # Smart Edit: what the brief allows (allowed unless the brief bans it).
+                ("allow_broll", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("allow_stock", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("allow_ai_images", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("allow_edits", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("allow_music", "BOOLEAN NOT NULL DEFAULT TRUE"),
             ],
             "publish_batches": [("scheduled_at", "BIGINT")],
             "publish_jobs": [("scheduled_at", "BIGINT")],

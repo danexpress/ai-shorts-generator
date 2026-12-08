@@ -4547,6 +4547,280 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
       security:
       - bearerAuth: []
+  /v1/projects/{project_id}/clips/{clip_id}/smart-edits:
+    post:
+      tags:
+      - Smart Edit
+      summary: Create
+      description: 'Start a Smart Edit of a clip: words are aligned and a first jump-cut EDL drafted.'
+      operationId: createSmartEdit
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: clip_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Clip Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SmartEditRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartEditView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edits/{id}:
+    get:
+      tags:
+      - Smart Edit
+      summary: Get
+      operationId: getSmartEdit
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartEditView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edits/{id}/edl:
+    put:
+      tags:
+      - Smart Edit
+      summary: Save
+      description: Save an edited EDL as a new version (validated; small problems are fixed).
+      operationId: saveSmartEdit
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EdlSave'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartEditView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edits/{id}/check:
+    post:
+      tags:
+      - Smart Edit
+      summary: Check
+      description: Validate an EDL without saving it.
+      operationId: checkSmartEdit
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EdlCheck'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdlCheckResult'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edits/{id}/versions:
+    get:
+      tags:
+      - Smart Edit
+      summary: Versions
+      operationId: listSmartEditVersions
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EditVersionView'
+                title: Response Listsmarteditversions
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edits/{id}/versions/{version}/restore:
+    post:
+      tags:
+      - Smart Edit
+      summary: Restore
+      operationId: restoreSmartEditVersion
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartEditView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edits/{id}/retry:
+    post:
+      tags:
+      - Smart Edit
+      summary: Retry
+      operationId: retrySmartEdit
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartEditView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -8470,6 +8744,26 @@ components:
           minimum: 1.0
           title: Repost Limit
           default: 1
+        allow_broll:
+          type: boolean
+          title: Allow Broll
+          default: true
+        allow_stock:
+          type: boolean
+          title: Allow Stock
+          default: true
+        allow_ai_images:
+          type: boolean
+          title: Allow Ai Images
+          default: true
+        allow_edits:
+          type: boolean
+          title: Allow Edits
+          default: true
+        allow_music:
+          type: boolean
+          title: Allow Music
+          default: true
         status:
           type: string
           enum:
@@ -8763,6 +9057,26 @@ components:
           minimum: 1.0
           title: Repost Limit
           default: 1
+        allow_broll:
+          type: boolean
+          title: Allow Broll
+          default: true
+        allow_stock:
+          type: boolean
+          title: Allow Stock
+          default: true
+        allow_ai_images:
+          type: boolean
+          title: Allow Ai Images
+          default: true
+        allow_edits:
+          type: boolean
+          title: Allow Edits
+          default: true
+        allow_music:
+          type: boolean
+          title: Allow Music
+          default: true
         status:
           type: string
           enum:
@@ -10149,6 +10463,202 @@ components:
       - runner
       - alerts
       title: OpsView
+    EditVersionView:
+      properties:
+        version:
+          type: integer
+          title: Version
+        author:
+          type: string
+          title: Author
+        model:
+          title: Model
+          type: string
+          nullable: true
+        fixes:
+          items:
+            type: string
+          type: array
+          title: Fixes
+        createdAt:
+          type: integer
+          title: Createdat
+      type: object
+      required:
+      - version
+      - author
+      - model
+      - fixes
+      - createdAt
+      title: EditVersionView
+    EdlCheck:
+      properties:
+        edl:
+          additionalProperties: true
+          type: object
+          title: Edl
+      additionalProperties: false
+      type: object
+      required:
+      - edl
+      title: EdlCheck
+    EdlCheckResult:
+      properties:
+        ok:
+          type: boolean
+          title: Ok
+        fixes:
+          items:
+            type: string
+          type: array
+          title: Fixes
+        errors:
+          items:
+            type: string
+          type: array
+          title: Errors
+        edl:
+          title: Edl
+          additionalProperties: true
+          type: object
+          nullable: true
+      type: object
+      required:
+      - ok
+      - fixes
+      - errors
+      - edl
+      title: EdlCheckResult
+    EdlSave:
+      properties:
+        edl:
+          additionalProperties: true
+          type: object
+          title: Edl
+        baseVersion:
+          type: integer
+          minimum: 0.0
+          title: Baseversion
+      additionalProperties: false
+      type: object
+      required:
+      - edl
+      - baseVersion
+      title: EdlSave
+    SmartEditRequest:
+      properties:
+        aggressiveness:
+          type: string
+          enum:
+          - 'off'
+          - light
+          - medium
+          - high
+          title: Aggressiveness
+          default: medium
+        platform:
+          type: string
+          enum:
+          - any
+          - shorts
+          - tiktok
+          - reels
+          title: Platform
+          default: any
+      additionalProperties: false
+      type: object
+      title: SmartEditRequest
+    SmartEditView:
+      properties:
+        id:
+          type: string
+          title: Id
+        projectId:
+          type: string
+          title: Projectid
+        clipId:
+          type: string
+          title: Clipid
+        clipStart:
+          type: number
+          title: Clipstart
+        clipEnd:
+          type: number
+          title: Clipend
+        status:
+          type: string
+          enum:
+          - queued
+          - timing
+          - ready
+          - failed
+          title: Status
+        error:
+          title: Error
+          type: string
+          nullable: true
+        aggressiveness:
+          type: string
+          title: Aggressiveness
+        platform:
+          type: string
+          title: Platform
+        timing:
+          title: Timing
+          additionalProperties: true
+          type: object
+          nullable: true
+        words:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Words
+        cuts:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Cuts
+        version:
+          type: integer
+          title: Version
+        edl:
+          title: Edl
+          additionalProperties: true
+          type: object
+          nullable: true
+        fixes:
+          items:
+            type: string
+          type: array
+          title: Fixes
+        createdAt:
+          type: integer
+          title: Createdat
+        updatedAt:
+          type: integer
+          title: Updatedat
+      type: object
+      required:
+      - id
+      - projectId
+      - clipId
+      - clipStart
+      - clipEnd
+      - status
+      - error
+      - aggressiveness
+      - platform
+      - timing
+      - words
+      - cuts
+      - version
+      - edl
+      - fixes
+      - createdAt
+      - updatedAt
+      title: SmartEditView
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.
