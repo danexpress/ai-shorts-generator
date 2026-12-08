@@ -1,0 +1,15 @@
+{
+  "id": "minimal-highlight",
+  "label": "Minimal Highlight",
+  "description": "Smaller SemiBold text; upcoming words are dimmed until spoken.",
+  "font_file": "Montserrat-SemiBold.ttf",
+  "font_name": "Montserrat SemiBold",
+  "font_size": 100,
+  "text_color": "#FFFFFF",
+  "active_color": "#FFFFFF",
+  "outline_color": "#000000",
+  "outline": 3,
+  "shadow": 3,
+  "shadow_opacity": 0.5,
+  "inactive_opacity": 0.55
+}

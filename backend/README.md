@@ -478,7 +478,7 @@ A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make fa
 
 ## Smart Edit
 
-Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phases 1–3 of 6 are built: word timing, speaker labels, cut candidates and the EDL core; multi-shot edits, the renderer and the Smart Edit screen; and B-roll and product visuals. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
+Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phases 1–4 of 6 are built: word timing, speaker labels, cut candidates and the EDL core; multi-shot edits, the renderer and the Smart Edit screen; B-roll and product visuals; and animated subtitles. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
 
 - **Start one:** `POST /v1/projects/{id}/clips/{clipId}/smart-edits {draft: ai|rules, aggressiveness: off|light|medium|high, platform: any|shorts|tiktok|reels, splitScreen, shotSeconds}` (`GET` on the same path lists the clip's edits). The processing worker then:
   1. re-aligns only that clip's words with WhisperX (`SMARTEDIT_ALIGN=whisperx`, the default) and records each word's confidence. Without WhisperX the transcript's timing is used and marked approximate;
@@ -532,6 +532,19 @@ Automatic multi-shot edits of a clip, described by a versioned **edit decision l
   - The editor shows "Photos and videos provided by Pexels" / "from Pixabay" links and each asset's credit. Neither licence requires credit in the published video; the screen offers the credits to paste into a caption.
   - Pexels' API terms page was unreachable, so its caching rules are unverified.
   - Never scrapes Google, YouTube or social platforms.
+- **Animated subtitles** (`app/smartedit/subtitles.py`, `layout.py`, `styles.py`):
+  - **Timing:** subtitles are written as ASS from the aligned word times, retimed through the cut map, with one event per word starting at that word's time. A render test measures each word lighting up 3–30 ms after its aligned time (it must be within ±50 ms; one frame at 30 fps is 33 ms).
+  - **Layout:** 1–3 words per line (`subtitles.words_per_line`, capped by the style), with word-by-word highlight, or "fill" (everything said so far).
+  - **Motion:** the spoken word can pop (grow in over `pop_ms`), and lines can scale in or fade in.
+  - **Emphasis and emoji:** emphasis words (from the AI draft, or kept or removed on the screen) get the style's emphasis colour and size. The AI draft can also suggest up to 3 emoji for key words. They're only shown when `emoji_enabled` is on (off by default), in the bundled monochrome Noto Emoji font (OFL, `app/captions/fonts/NotoEmoji-Bold.ttf`; only its full Unicode character maps are kept, so libass finds the emoji).
+  - **Styles are JSON** (`app/smartedit/subtitle_presets/*.json`):
+    - Clean Bold, Creator Pop and Minimal Highlight have the same ids as the editor's caption presets, so saved edits keep working.
+    - The new ones are Bold Karaoke, Minimal, Boxed (an opaque box behind each line), Outline Pop and Two-Tone Highlight.
+    - Add your own as JSON files in `SUBTITLE_PRESETS_DIR` (same fields; a file with a built-in id replaces it). Each file is checked when loaded: one that doesn't parse, or names a font that isn't bundled, is skipped with a log line.
+    - `GET /v1/smart-edit-subtitle-styles` lists them.
+    - The normal editor's caption presets and the Clip Factory's variants are unchanged.
+  - **Safe zones:** text stays inside the platform's safe zone (approximate values for Shorts, TikTok and Reels; "any" uses the union). With placement `auto`, each line tries its style's height, then high, then the middle, and takes the first clear of faces (face tracking mapped through each shot's crop, split screens included) and inset overlays (picture-in-picture and cards) showing at the same time. `low`, `middle` and `high` pin it.
+  - **Screen:** the Smart Edit screen's **Subtitles** panel sets the style, words per line, position, emoji and emphasis.
 - **Rendering:** `POST /v1/smart-edits/{id}/render {quality: preview|final}` compiles the current version into one FFmpeg pass (`app/smartedit/compile.py`):
   - each segment is its own fast-seeked input, so a montage never decodes the footage in between;
   - video is cut on exact frame numbers from the cut map, so picture and sound stay in sync however many cuts there are;

@@ -18,6 +18,7 @@ from ..smartedit.service import (
     SmartEditRequest,
     SmartEditView,
 )
+from ..smartedit.styles import SubtitleStyle, styles
 from ..social.security import SocialUser
 from .media import stream_file
 
@@ -110,6 +111,16 @@ def render(id: str, body: SmartEditRenderRequest, request: Request, user: Social
 def stream_preview(id: str, request: Request, expires: int, signature: str):
     path = request.app.state.smartedit.preview_file(id, expires, signature)
     return stream_file(request, path, "video/mp4")
+
+
+@router.get(
+    "/v1/smart-edit-subtitle-styles",
+    response_model=list[SubtitleStyle],
+    operation_id="listSubtitleStyles",
+)
+def subtitle_styles(user: SocialUser):
+    """Smart Edit subtitle styles (built in, plus any JSON files in SUBTITLE_PRESETS_DIR)."""
+    return [style.public() for style in styles().values()]
 
 
 # ---------- assets ----------

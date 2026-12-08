@@ -1,0 +1,15 @@
+{
+  "id": "boxed",
+  "label": "Boxed",
+  "description": "White ExtraBold text on a dark rounded-looking box; the spoken word turns yellow.",
+  "font_file": "Montserrat-ExtraBold.ttf",
+  "font_name": "Montserrat ExtraBold",
+  "font_size": 104,
+  "text_color": "#FFFFFF",
+  "active_color": "#FFE500",
+  "outline_color": "#000000",
+  "outline": 0,
+  "box": {"color": "#111111", "opacity": 0.78, "padding": 22},
+  "emphasis_color": "#7CF5FF",
+  "emphasis_scale": 108
+}

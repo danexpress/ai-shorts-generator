@@ -49,7 +49,7 @@ const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', c
 // Clip Factory: watched folders, sources, mined moments and variants.
 // Review queue: one card per moment; decided cards stay in the list so K can go back.
 const OPS_EMPTY = () => ({ data: null, loading: false, busy: false, error: null, aiCap: '', gpuCap: '' });
-const SMART_EMPTY = () => ({ projectId: null, clipId: null, edit: null, draft: null, versions: [], library: [], problems: [], loading: false, busy: false, error: null, form: { draft: 'ai', aggressiveness: 'medium', platform: 'any', splitScreen: true, shotSeconds: '', broll: true } });
+const SMART_EMPTY = () => ({ projectId: null, clipId: null, edit: null, draft: null, versions: [], library: [], subtitleStyles: [], problems: [], loading: false, busy: false, error: null, form: { draft: 'ai', aggressiveness: 'medium', platform: 'any', splitScreen: true, shotSeconds: '', broll: true } });
 const REPORT_EMPTY = () => ({ data: null, days: 7, loading: false, busy: false, error: null, timerCampaign: '', views: {}, threshold: '' });
 const SCHEDULE_EMPTY = () => ({ data: null, accounts: [], digest: null, loading: false, busy: false, error: null, limits: {}, limitsDirty: false, horizonDays: 3, planResult: null, bundle: null, liveUrls: {}, budgets: {} });
 const REVIEW_EMPTY = () => ({ campaignId: '', items: [], index: 0, loading: false, loaded: false, error: null, busy: false, mode: null, variantIndex: 0, muted: true, shownAt: 0, remaining: 0, reasons: {}, presets: [], stats: null, edit: { hookText: '', captionPreset: '' } });
@@ -489,7 +489,7 @@ class Component extends DCLogic {
     clearTimeout(this.smartPoller);
     const working = edit && (['queued', 'timing'].includes(edit.status) || ['queued', 'rendering'].includes(edit.render.status));
     if (working && this.state.route === 'smartEdit') this.smartPoller = setTimeout(() => this.refreshSmartEdit(), 2000);
-    if (edit && edit.status === 'ready') { this.loadSmartVersions(edit.id); this.loadSmartLibrary(); }
+    if (edit && edit.status === 'ready') { this.loadSmartVersions(edit.id); this.loadSmartLibrary(); if (!this.state.smartEdit.subtitleStyles.length) this.loadSubtitleStyles(); }
   }
   async openSmartEdit() {
     const { projectId, previewId } = this.state;
@@ -509,6 +509,11 @@ class Component extends DCLogic {
     try { const fresh = await this.api.getSmartEdit(edit.id); if (epoch === this.sessionRequest && !this.disposed) this.smartLoaded(fresh); }
     catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.smartState({ error: e.message }); }
   }
+  async loadSubtitleStyles() {
+    try { const subtitleStyles = await this.api.listSubtitleStyles(); if (!this.disposed) this.smartState({ subtitleStyles }); } catch (e) { /* the picker falls back to the current style */ }
+  }
+  setSubtitle(key, value) { this.editSmartDraft(edl => { edl.subtitles[key] = value; }); }
+  removeEmphasis(wordId) { this.editSmartDraft(edl => { edl.subtitles.emphasis = edl.subtitles.emphasis.filter(id => id !== wordId); }); }
   async loadSmartLibrary() {
     try { const library = await this.api.listSmartEditAssets(); if (!this.disposed) this.smartState({ library }); } catch (e) { /* swapping is optional */ }
   }
@@ -1875,7 +1880,7 @@ class Component extends DCLogic {
       smartEdit: s.smartEdit, openSmartEdit: () => this.openSmartEdit(), setSmartForm: (key, value) => this.smartState(x => ({ form: { ...x.form, [key]: value } })),
       startSmartEdit: () => this.startSmartEdit(), redraftSmartEdit: () => this.redraftSmartEdit(), retrySmartEdit: () => this.retrySmartEdit(), renderSmartEdit: quality => this.renderSmartEdit(quality),
       restoreSmartVersion: version => this.restoreSmartVersion(version), nudgeSegment: (id, edge, delta) => this.nudgeSegment(id, edge, delta), removeSegment: id => this.removeSegment(id),
-      toggleShotZoom: index => this.toggleShotZoom(index), removeOverlay: id => this.removeOverlay(id), nudgeOverlay: (id, edge, delta) => this.nudgeOverlay(id, edge, delta),
+      toggleShotZoom: index => this.toggleShotZoom(index), setSubtitle: (key, value) => this.setSubtitle(key, value), removeEmphasis: id => this.removeEmphasis(id), removeOverlay: id => this.removeOverlay(id), nudgeOverlay: (id, edge, delta) => this.nudgeOverlay(id, edge, delta),
       setOverlayStyle: (id, style) => this.setOverlayStyle(id, style), swapOverlayAsset: (id, assetId) => this.swapOverlayAsset(id, assetId),
       campaignAssets: s.campaignAssets, loadCampaignAssets: id => this.loadCampaignAssets(id), uploadCampaignAsset: (id, file) => this.uploadCampaignAsset(id, file),
       deleteCampaignAsset: (id, assetId) => this.deleteCampaignAsset(id, assetId), setCampaignAssetLabel: (id, label) => this.campaignAssetsState(id, { label }), saveSmartEdit: () => this.saveSmartEdit(), discardSmartEdit: () => this.discardSmartEdit(), backToClip: () => this.backToClip(), mediaUrl: url => this.mediaUrl(url),

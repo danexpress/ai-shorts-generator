@@ -1,0 +1,15 @@
+{
+  "id": "two-tone",
+  "label": "Two-Tone Highlight",
+  "description": "Words fill with colour as they're spoken: already said in cyan, still to come in white.",
+  "font_file": "Montserrat-ExtraBold.ttf",
+  "font_name": "Montserrat ExtraBold",
+  "font_size": 118,
+  "text_color": "#FFFFFF",
+  "active_color": "#34E1FF",
+  "outline_color": "#000000",
+  "outline": 7,
+  "highlight": "fill",
+  "emphasis_color": "#FF5FD2",
+  "emphasis_scale": 112
+}

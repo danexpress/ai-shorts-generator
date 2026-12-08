@@ -26,7 +26,6 @@ from sqlalchemy import or_, select
 from ..ai_usage import charge_action, record_tokens
 from ..campaigns.db_models import CampaignRecord, CampaignSourceRecord
 from ..campaigns.service import CampaignService, require_render_compliance
-from ..captions.presets import PRESETS
 from ..db_models import ProjectRecord, TranscriptRecord, UploadRecord
 from ..errors import ApiError
 from ..llm import LLMUnavailable
@@ -49,6 +48,7 @@ from .faces import build_detector, track
 from .llm_draft import draft_with_escalation
 from .render import render_edl
 from .shots import PACING, emphasis_guess, plan_shots
+from .styles import styles as subtitle_styles
 from .timing import TimingFailed, build_aligner, build_embedder, clip_timing
 
 logger = logging.getLogger(__name__)
@@ -208,7 +208,7 @@ def context_for(db, settings, edit: EditRecord) -> Context:
         rules=rules_for(campaign),
         min_seconds=campaign.min_seconds if campaign else None,
         max_seconds=campaign.max_seconds if campaign else None,
-        presets=set(PRESETS),
+        presets=set(subtitle_styles()),
         music_tracks={t["id"] for t in music.available(settings)},
         speakers=set(speakers) if speakers else None,
         assets=context_assets(db, edit.user_id),
@@ -997,7 +997,7 @@ class SmartEditRunner:
                 end = round(min(campaign.disclosure_seconds, duration), 3)
                 disclosure = {"text": campaign.disclosure_text, "start": 0.0, "end": end}
             words, version = edit.words or [], edit.render_version
-            files = {}
+            faces, files, sizes = edit.faces, {}, {}
             for asset in db.scalars(
                 select(EditAssetRecord).where(
                     EditAssetRecord.id.in_([o.asset_id for o in edl.overlays])
@@ -1007,11 +1007,21 @@ class SmartEditRunner:
                 if path is None:
                     raise ApiError("ASSET_EXPIRED", f"B-roll file for {asset.id} is missing.", 410)
                 files[asset.id] = (str(path), asset.media)
+                sizes[asset.id] = (asset.width or 16, asset.height or 9)
         if quality.name == "preview":
             root = preview_dir(self.settings)
             name = f"{edit_id}-v{version}.mp4"
             seconds, _ = render_edl(
-                self.settings, edl, words, source, root / name, quality, disclosure, files
+                self.settings,
+                edl,
+                words,
+                source,
+                root / name,
+                quality,
+                disclosure,
+                files,
+                faces,
+                sizes,
             )
             with self.database.transaction() as db:
                 edit = db.get(EditRecord, edit_id)
@@ -1028,7 +1038,7 @@ class SmartEditRunner:
         root = (self.settings.media_dir / "renders").resolve()
         destination = root / (render_id + ".mp4")
         seconds, snapshot = render_edl(
-            self.settings, edl, words, source, destination, quality, disclosure, files
+            self.settings, edl, words, source, destination, quality, disclosure, files, faces, sizes
         )
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)

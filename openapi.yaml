@@ -5148,6 +5148,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edit-subtitle-styles:
+    get:
+      tags:
+      - Smart Edit
+      summary: Subtitle Styles
+      description: Smart Edit subtitle styles (built in, plus any JSON files in SUBTITLE_PRESETS_DIR).
+      operationId: listSubtitleStyles
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/SubtitleStyle'
+                type: array
+                title: Response Listsubtitlestyles
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
 components:
   securitySchemes:
     bearerAuth:
@@ -11238,6 +11269,183 @@ components:
       - thumbUrl
       - createdAt
       title: SmartEditAssetView
+    SubtitleBox:
+      properties:
+        color:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+          title: Color
+        opacity:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Opacity
+        padding:
+          type: number
+          maximum: 60.0
+          minimum: 0.0
+          title: Padding
+      additionalProperties: false
+      type: object
+      required:
+      - color
+      - opacity
+      - padding
+      title: SubtitleBox
+    SubtitleStyle:
+      properties:
+        id:
+          type: string
+          pattern: ^[a-z0-9-]{2,40}$
+          title: Id
+        label:
+          type: string
+          maxLength: 60
+          title: Label
+        description:
+          type: string
+          maxLength: 300
+          title: Description
+        font_file:
+          type: string
+          title: Font File
+        font_name:
+          type: string
+          title: Font Name
+        font_size:
+          type: integer
+          maximum: 220.0
+          minimum: 40.0
+          title: Font Size
+        text_color:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+          title: Text Color
+        active_color:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+          title: Active Color
+        outline_color:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+          title: Outline Color
+        outline:
+          type: number
+          maximum: 20.0
+          minimum: 0.0
+          title: Outline
+          default: 0
+        shadow:
+          type: number
+          maximum: 20.0
+          minimum: 0.0
+          title: Shadow
+          default: 0
+        shadow_color:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+          title: Shadow Color
+          default: '#000000'
+        shadow_opacity:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Shadow Opacity
+          default: 0
+        inactive_opacity:
+          type: number
+          maximum: 1.0
+          minimum: 0.2
+          title: Inactive Opacity
+          default: 1.0
+        uppercase:
+          type: boolean
+          title: Uppercase
+          default: false
+        letter_spacing:
+          type: number
+          maximum: 20.0
+          minimum: -5.0
+          title: Letter Spacing
+          default: 0
+        line_height:
+          type: number
+          maximum: 2.0
+          minimum: 0.8
+          title: Line Height
+          default: 1.1
+        position:
+          type: number
+          maximum: 0.9
+          minimum: 0.1
+          title: Position
+          default: 0.67
+        highlight:
+          type: string
+          enum:
+          - word
+          - fill
+          - none
+          title: Highlight
+          default: word
+        active_scale:
+          type: integer
+          maximum: 150.0
+          minimum: 100.0
+          title: Active Scale
+          default: 100
+        pop_ms:
+          type: integer
+          maximum: 400.0
+          minimum: 0.0
+          title: Pop Ms
+          default: 0
+        scale_in_ms:
+          type: integer
+          maximum: 400.0
+          minimum: 0.0
+          title: Scale In Ms
+          default: 0
+        fade_in_ms:
+          type: integer
+          maximum: 400.0
+          minimum: 0.0
+          title: Fade In Ms
+          default: 0
+        max_words:
+          type: integer
+          maximum: 3.0
+          minimum: 1.0
+          title: Max Words
+          default: 3
+        emphasis_color:
+          title: Emphasis Color
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+          nullable: true
+        emphasis_scale:
+          type: integer
+          maximum: 150.0
+          minimum: 100.0
+          title: Emphasis Scale
+          default: 110
+        box:
+          allOf:
+          - $ref: '#/components/schemas/SubtitleBox'
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - label
+      - description
+      - font_file
+      - font_name
+      - font_size
+      - text_color
+      - active_color
+      - outline_color
+      title: SubtitleStyle
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

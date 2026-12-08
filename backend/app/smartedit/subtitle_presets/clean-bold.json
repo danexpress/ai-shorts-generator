@@ -1,0 +1,12 @@
+{
+  "id": "clean-bold",
+  "label": "Clean Bold",
+  "description": "White ExtraBold words with a thick outline; the spoken word turns yellow.",
+  "font_file": "Montserrat-ExtraBold.ttf",
+  "font_name": "Montserrat ExtraBold",
+  "font_size": 124,
+  "text_color": "#FFFFFF",
+  "active_color": "#FFE500",
+  "outline_color": "#000000",
+  "outline": 7
+}

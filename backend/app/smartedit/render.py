@@ -5,38 +5,21 @@ import subprocess
 import time
 from pathlib import Path
 
-from ..captions.chunking import ChunkOptions, apply_min_duration, chunk_words
-from ..captions.formats import build_ass, with_disclosure
-from ..captions.presets import FONTS_DIR, get_preset
+from ..captions.presets import FONTS_DIR
 from ..renderer import RenderFailed, caption_workdir, ffmpeg_path
+from . import subtitles
 from .compile import Quality, build
-from .edl import EDL, CutMap
+from .edl import EDL
+from .styles import get_style
 
 logger = logging.getLogger(__name__)
 
 
 def caption_chunks(edl: EDL, words: list[dict]) -> list[dict]:
-    """Caption chunks in output time: words that survive the cuts, regrouped."""
+    """Caption lines in output time: words that survive the cuts, regrouped."""
     if not edl.subtitles.enabled:
         return []
-    cut_map = CutMap(edl.segments)
-    heard = [
-        {"text": w["text"], "start": w["start"], "end": w["end"]} for w in cut_map.words(words)
-    ]
-    options = ChunkOptions(max_words=edl.subtitles.words_per_line, remove_fillers=True)
-    chunks = chunk_words(heard, options)
-    return apply_min_duration(chunks, options.min_duration, 0.0, cut_map.duration)
-
-
-def subtitles_ass(edl: EDL, words: list[dict], disclosure: dict | None = None):
-    """(ASS text or None, caption snapshot or None) for this edit."""
-    chunks = caption_chunks(edl, words)
-    preset = get_preset(edl.subtitles.preset)
-    ass = build_ass(chunks, preset, 0.0) if chunks else None
-    if disclosure:
-        ass = with_disclosure(ass, disclosure["text"], disclosure["end"], preset.id)
-    snapshot = {"preset": preset.id, "clipStart": 0.0, "chunks": chunks} if chunks else None
-    return ass, snapshot
+    return subtitles.chunks_for(edl, words, get_style(edl.subtitles.preset))
 
 
 def has_audio(path: Path, ffmpeg: str) -> bool:
@@ -64,9 +47,14 @@ def render_edl(
     quality: Quality,
     disclosure: dict | None = None,
     assets: dict[str, tuple[str, str]] | None = None,
+    faces: dict | None = None,
+    sizes: dict[str, tuple[int, int]] | None = None,
 ) -> tuple[float, dict | None]:
-    """Render to `destination`; returns (seconds taken, caption snapshot)."""
-    ass, snapshot = subtitles_ass(edl, words, disclosure)
+    """Render to `destination`; returns (seconds taken, caption snapshot). `faces` and
+    `sizes` (overlay asset dimensions) let subtitles move clear of faces and insets."""
+    ass, snapshot, notes = subtitles.build(edl, words, faces, sizes, disclosure)
+    for note in notes:
+        logger.info("%s", note)
     executable = ffmpeg_path(settings.ffmpeg_binary, need_subtitles=bool(ass))
     destination.parent.mkdir(parents=True, exist_ok=True)
     workdir, ass_filter = (None, None)

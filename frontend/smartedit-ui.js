@@ -262,6 +262,60 @@
     );
   }
 
+  function Subtitles({ v, edl, edit }) {
+    const busy = v.smartEdit.busy;
+    const sub = edl.subtitles;
+    const words = Object.fromEntries(edit.words.map((w) => [w.id, w.text]));
+    const styles = v.smartEdit.subtitleStyles.length ? v.smartEdit.subtitleStyles : [{ id: sub.preset, label: sub.preset }];
+    const chosen = styles.find((s) => s.id === sub.preset);
+    const emoji = Object.entries(sub.emoji || {});
+    return h(
+      "section",
+      { className: "panel pad stack" },
+      h("h2", null, "Subtitles"),
+      h(
+        "div",
+        { className: "row wrap", style: { gap: "12px" } },
+        h(
+          "label",
+          { className: "row", style: { gap: "6px", alignSelf: "end" } },
+          h("input", { type: "checkbox", checked: sub.enabled, disabled: busy, onChange: (e) => v.setSubtitle("enabled", e.target.checked) }),
+          "Show subtitles",
+        ),
+        h(Select, { label: "Style", value: sub.preset, options: styles.map((s) => [s.id, s.label]), onChange: (x) => v.setSubtitle("preset", x), disabled: busy || !sub.enabled }),
+        h(Select, {
+          label: "Words per line",
+          value: String(sub.words_per_line),
+          options: [["1", "1 word"], ["2", "2 words"], ["3", "3 words"]],
+          onChange: (x) => v.setSubtitle("words_per_line", Number(x)),
+          disabled: busy || !sub.enabled,
+        }),
+        h(Select, {
+          label: "Position",
+          value: sub.placement,
+          options: [["auto", "Auto: clear of faces and overlays"], ["low", "Low"], ["middle", "Middle"], ["high", "High"]],
+          onChange: (x) => v.setSubtitle("placement", x),
+          disabled: busy || !sub.enabled,
+        }),
+        h(
+          "label",
+          { className: "row", style: { gap: "6px", alignSelf: "end" } },
+          h("input", { type: "checkbox", checked: sub.emoji_enabled, disabled: busy || !sub.enabled, onChange: (e) => v.setSubtitle("emoji_enabled", e.target.checked) }),
+          `Emoji on key words${emoji.length ? ` (${emoji.map(([, e]) => e).join(" ")})` : ""}`,
+        ),
+      ),
+      chosen && chosen.description && h("p", { className: "small muted" }, chosen.description),
+      sub.emphasis.length > 0 &&
+        h(
+          "div",
+          { className: "row wrap", style: { gap: "6px" } },
+          h("span", { className: "small" }, "Emphasised:"),
+          sub.emphasis.map((id) => h("button", { key: id, className: "btn sm", disabled: busy, "aria-label": `Stop emphasising ${words[id] || id}`, onClick: () => v.removeEmphasis(id) }, `${words[id] || id} ×`)),
+        ),
+      h("p", { className: "small muted" }, "Subtitles follow every cut, stay inside the platform's safe zone and, on Auto, move up when a face or an inset is where they'd go."),
+    );
+  }
+
   function Render({ v, edit }) {
     const r = edit.render;
     const running = r.status === "queued" || r.status === "rendering";
@@ -364,6 +418,7 @@
           ),
           h(Segments, { v, edl }),
           h(Shots, { v, edl }),
+          h(Subtitles, { v, edl, edit }),
           h(Overlays, { v, edl, edit }),
           h(Render, { v, edit }),
           h("details", { className: "panel pad" }, h("summary", null, "Redraft with other settings"), h(Settings, { v, form: s.form, starting: false })),

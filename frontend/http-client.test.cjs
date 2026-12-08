@@ -804,6 +804,25 @@ test('smart edit: overlays can be swapped and removed; campaign assets upload wi
   assert.equal(JSON.stringify(calls), JSON.stringify([['assets', null], ['upload', 'cmp_1', 'mug.png', 'Acme Mug'], ['assets', 'cmp_1']]));
 });
 
+test('smart edit: subtitle style, placement, emoji and emphasis edit the draft', async t => {
+  const edl = { segments: [{ id: 's1', start: 0, end: 5 }], shots: [], overlays: [], audio: {}, meta: { author: 'ai' },
+    subtitles: { enabled: true, preset: 'clean-bold', words_per_line: 3, placement: 'auto', emoji_enabled: false, emoji: { w2: '🔥' }, emphasis: ['w2', 'w5'] } };
+  const api = { me: async () => session, listProjects: async () => [], listSubtitleStyles: async () => [{ id: 'clean-bold', label: 'Clean Bold' }, { id: 'boxed', label: 'Boxed' }] };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.smartState({ edit: { id: 'sme_1', status: 'ready', version: 1, edl, words: [], assets: [], moments: [], render: {} } });
+  await page.loadSubtitleStyles();
+  assert.equal(JSON.stringify(page.state.smartEdit.subtitleStyles.map(x => x.id)), JSON.stringify(['clean-bold', 'boxed']));
+  page.setSubtitle('preset', 'boxed');
+  page.setSubtitle('words_per_line', 1);
+  page.setSubtitle('emoji_enabled', true);
+  page.removeEmphasis('w5');
+  const sub = page.state.smartEdit.draft.subtitles;
+  assert.equal(JSON.stringify([sub.preset, sub.words_per_line, sub.emoji_enabled, sub.emphasis]), JSON.stringify(['boxed', 1, true, ['w2']]));
+  assert.equal(page.state.smartEdit.edit.edl.subtitles.preset, 'clean-bold');  // saved version untouched until saved
+});
+
 test('report: timer, threshold and typed-in views go through the API', async t => {
   const calls = [];
   const report = { days: 7, campaigns: [{ campaign_id: 'cmp_1', campaign_name: 'Acme', hours: 2, posts: 1, views: 3000, estimated_usd: 6, paid_usd: null, earnings_per_hour: 3, earnings_basis: 'estimated', submission_approval_rate: null, review_approval_rate: 1, deprioritised: false }],

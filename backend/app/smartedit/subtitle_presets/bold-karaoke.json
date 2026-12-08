@@ -1,0 +1,20 @@
+{
+  "id": "bold-karaoke",
+  "label": "Bold Karaoke",
+  "description": "Big uppercase Black type, 1–2 words at a time; the spoken word pops in yellow.",
+  "font_file": "Montserrat-Black.ttf",
+  "font_name": "Montserrat Black",
+  "font_size": 132,
+  "text_color": "#FFFFFF",
+  "active_color": "#FFE500",
+  "outline_color": "#000000",
+  "outline": 9,
+  "shadow": 5,
+  "shadow_opacity": 0.55,
+  "uppercase": true,
+  "active_scale": 112,
+  "pop_ms": 90,
+  "max_words": 2,
+  "emphasis_color": "#FF4D4D",
+  "emphasis_scale": 118
+}

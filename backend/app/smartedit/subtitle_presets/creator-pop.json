@@ -1,0 +1,16 @@
+{
+  "id": "creator-pop",
+  "label": "Creator Pop",
+  "description": "Uppercase Black weight; the spoken word pops larger in green.",
+  "font_file": "Montserrat-Black.ttf",
+  "font_name": "Montserrat Black",
+  "font_size": 116,
+  "text_color": "#FFFFFF",
+  "active_color": "#39FF6A",
+  "outline_color": "#000000",
+  "outline": 8,
+  "shadow": 4,
+  "shadow_opacity": 0.6,
+  "active_scale": 115,
+  "uppercase": true
+}
