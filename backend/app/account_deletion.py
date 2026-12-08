@@ -93,6 +93,12 @@ def delete_account(app, user_id: str) -> dict:
             revocations.append((account.platform, token))
         db.execute(delete(OAuthState).where(OAuthState.user_id == user_id))
         stories = list(db.scalars(select(StoryRecord.id).where(StoryRecord.userId == user_id)))
+        from .smartedit.assets import delete_asset
+        from .smartedit.db_models import EditAssetRecord
+
+        # Smart Edit B-roll and campaign assets: files and rows.
+        for asset in db.scalars(select(EditAssetRecord).where(EditAssetRecord.user_id == user_id)):
+            delete_asset(db, app.state.settings, asset)
         purge(db, user_id)
     for story_id in stories:  # voiceovers and other story files, after the commit
         remove_story_files(app.state.settings.media_dir, story_id)

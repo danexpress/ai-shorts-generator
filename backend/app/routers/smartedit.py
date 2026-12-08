@@ -1,12 +1,18 @@
 """Smart Edit: word-timed, versioned edit decision lists for a clip."""
 
-from fastapi import APIRouter, Request
+import tempfile
+from pathlib import Path
 
+from fastapi import APIRouter, Query, Request
+
+from ..errors import ApiError
+from ..smartedit.assets import MAX_BYTES
 from ..smartedit.service import (
     EditVersionView,
     EdlCheck,
     EdlCheckResult,
     EdlSave,
+    SmartEditAssetView,
     SmartEditRedraftRequest,
     SmartEditRenderRequest,
     SmartEditRequest,
@@ -104,3 +110,57 @@ def render(id: str, body: SmartEditRenderRequest, request: Request, user: Social
 def stream_preview(id: str, request: Request, expires: int, signature: str):
     path = request.app.state.smartedit.preview_file(id, expires, signature)
     return stream_file(request, path, "video/mp4")
+
+
+# ---------- assets ----------
+
+
+@router.get(
+    "/v1/smart-edit-assets",
+    response_model=list[SmartEditAssetView],
+    operation_id="listSmartEditAssets",
+)
+def list_assets(request: Request, user: SocialUser, campaignId: str | None = None):
+    """The creator's B-roll and product assets, with licence and credits (newest first)."""
+    return request.app.state.smartedit.assets(user, campaignId)
+
+
+@router.delete("/v1/smart-edit-assets/{id}", status_code=204, operation_id="deleteSmartEditAsset")
+def delete_asset(id: str, request: Request, user: SocialUser):
+    request.app.state.smartedit.delete_asset(user, id)
+
+
+@router.get("/v1/smart-edit-assets/{id}/thumb", operation_id="streamSmartEditAssetThumb")
+def asset_thumb(id: str, request: Request, expires: int, signature: str):
+    path = request.app.state.smartedit.thumb_file(id, expires, signature)
+    return stream_file(request, path, "image/jpeg")
+
+
+@router.post(
+    "/v1/campaigns/{campaign_id}/assets",
+    response_model=SmartEditAssetView,
+    operation_id="uploadCampaignAsset",
+)
+async def upload_campaign_asset(
+    campaign_id: str,
+    request: Request,
+    user: SocialUser,
+    label: str | None = Query(default=None, max_length=200),
+):
+    """Upload a campaign's own asset (raw body: a JPEG, PNG or WebP image, or an MP4, MOV
+    or WebM video, at most 200 MB). Smart Edit prefers these over stock and AI images."""
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    with tempfile.TemporaryDirectory(prefix="asset-") as folder:
+        path = Path(folder) / "upload"
+        size = 0
+        with path.open("wb") as handle:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_BYTES:
+                    raise ApiError("INVALID_INPUT", "Assets can be at most 200 MB.", 413)
+                handle.write(chunk)
+        if size == 0:
+            raise ApiError("INVALID_INPUT", "The upload was empty.", 422)
+        return request.app.state.smartedit.add_campaign_asset(
+            user, campaign_id, path, content_type, label
+        )

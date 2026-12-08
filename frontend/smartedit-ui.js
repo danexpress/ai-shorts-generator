@@ -65,6 +65,12 @@
           h("input", { type: "checkbox", checked: form.splitScreen, disabled: s.busy, onChange: (e) => v.setSmartForm("splitScreen", e.target.checked) }),
           "Split screen when both speakers talk",
         ),
+        h(
+          "label",
+          { className: "row", style: { alignSelf: "end", gap: "6px" } },
+          h("input", { type: "checkbox", checked: form.broll, disabled: s.busy || form.draft !== "ai", onChange: (e) => v.setSmartForm("broll", e.target.checked) }),
+          "Add B-roll and product visuals (AI draft)",
+        ),
       ),
       h(
         "button",
@@ -131,6 +137,125 @@
               h("td", null, `${Math.round(shot.framing.zoom * 100)}%`),
               h("td", null, shot.framing.target !== "split" && h("button", { className: "btn sm", disabled: v.smartEdit.busy, onClick: () => v.toggleShotZoom(i) }, shot.framing.zoom > 1 ? "Zoom out" : "Punch in")),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  const STYLES = [
+    ["cutaway", "Full-screen cutaway"],
+    ["pip", "Picture-in-picture"],
+    ["product_card", "Product card"],
+    ["stat", "Stat callout"],
+  ];
+  const SOURCES = { campaign: "Campaign asset", pexels: "Pexels", pixabay: "Pixabay", flux: "AI (FLUX)", hf: "AI (Hugging Face)", card: "Card" };
+
+  function Overlays({ v, edl, edit }) {
+    const busy = v.smartEdit.busy;
+    const byId = Object.fromEntries([...edit.assets, ...v.smartEdit.library].map((a) => [a.id, a]));
+    const skipped = edit.moments.filter((m) => !m.asset_id);
+    const swappable = v.smartEdit.library.filter((a) => a.kind !== "graphic");
+    return h(
+      "section",
+      { className: "panel pad stack" },
+      h("h2", null, "B-roll and visuals"),
+      !edl.overlays.length && h("p", { className: "small muted" }, "No overlays in this version. An AI draft with B-roll turned on adds them; campaign assets are always tried first."),
+      h(
+        "ul",
+        { className: "stack", style: { listStyle: "none", padding: 0 } },
+        edl.overlays.map((o) => {
+          const asset = byId[o.asset_id];
+          return h(
+            "li",
+            { key: o.id, className: "row wrap", style: { gap: "12px", alignItems: "center" } },
+            asset && asset.thumbUrl ? h("img", { src: v.mediaUrl(asset.thumbUrl), alt: asset.label || asset.query || "B-roll", style: { width: 64, height: 64, objectFit: "cover", borderRadius: 8 } }) : h("span", { className: "badge" }, o.style),
+            h(
+              "div",
+              { className: "stack", style: { flex: 1, minWidth: "12em" } },
+              h("span", null, `${secs(o.start)} → ${secs(o.end)}` + (o.label ? ` · “${o.label}”` : "")),
+              asset && h("span", { className: "small muted" }, `${SOURCES[asset.source] || asset.source}${asset.attribution ? " · " + asset.attribution : ""}`),
+            ),
+            h(
+              "select",
+              { "aria-label": `Style of ${o.id}`, value: o.style, disabled: busy, style: { width: "auto" }, onChange: (e) => v.setOverlayStyle(o.id, e.target.value) },
+              STYLES.filter(([id]) => id === o.style || id === "cutaway" || id === "pip").map(([id, text]) => h("option", { key: id, value: id }, text)),
+            ),
+            swappable.length > 1 &&
+              h(
+                "select",
+                { "aria-label": `Swap the asset of ${o.id}`, value: o.asset_id, disabled: busy, style: { width: "auto", maxWidth: "16em" }, onChange: (e) => v.swapOverlayAsset(o.id, e.target.value) },
+                swappable.map((a) => h("option", { key: a.id, value: a.id }, `${SOURCES[a.source] || a.source}: ${a.label || a.query || a.id}`)),
+              ),
+            h("button", { className: "btn sm", disabled: busy, onClick: () => v.nudgeOverlay(o.id, "start", -0.25) }, "◀"),
+            h("button", { className: "btn sm", disabled: busy, onClick: () => v.nudgeOverlay(o.id, "start", 0.25) }, "▶"),
+            h("button", { className: "btn sm", disabled: busy, onClick: () => v.removeOverlay(o.id) }, "Remove"),
+          );
+        }),
+      ),
+      skipped.length > 0 &&
+        h(
+          "details",
+          null,
+          h("summary", { className: "small" }, `Moments without B-roll (${skipped.length})`),
+          h("ul", { className: "small" }, skipped.map((m) => h("li", { key: m.id }, `“${m.text}”: ${m.skipped || "skipped"}`))),
+        ),
+      h(Credits, { assets: edl.overlays.map((o) => byId[o.asset_id]).filter(Boolean) }),
+    );
+  }
+
+  function Credits({ assets }) {
+    const stock = assets.filter((a) => a.kind === "stock");
+    if (!stock.length) return null;
+    const lines = [...new Set(stock.map((a) => a.attribution).filter(Boolean))];
+    const sources = new Set(stock.map((a) => a.source));
+    return h(
+      "div",
+      { className: "stack small" },
+      h("strong", null, "Credits"),
+      sources.has("pexels") && h("a", { href: "https://www.pexels.com", target: "_blank", rel: "noopener noreferrer" }, "Photos and videos provided by Pexels"),
+      sources.has("pixabay") && h("a", { href: "https://pixabay.com", target: "_blank", rel: "noopener noreferrer" }, "Images and videos from Pixabay"),
+      h(
+        "ul",
+        null,
+        stock.map((a) => h("li", { key: a.id }, a.pageUrl ? h("a", { href: a.pageUrl, target: "_blank", rel: "noopener noreferrer" }, a.attribution) : a.attribution, ` · ${a.licence}`)),
+      ),
+      h("p", { className: "muted" }, "Credit isn't required by either licence, but you can paste this in your caption: ", lines.join("; ")),
+    );
+  }
+
+  function CampaignAssets({ v, campaignId }) {
+    const state = (v.campaignAssets || {})[campaignId] || { items: [], busy: false, error: null, label: "" };
+    root.React.useEffect(() => {
+      v.loadCampaignAssets(campaignId);
+    }, [campaignId]);
+    return h(
+      "section",
+      { className: "panel pad stack" },
+      h("h2", null, "Assets for Smart Edit"),
+      h("p", { className: "small muted" }, "Logos, product shots and screen recordings the campaign gave you. Smart Edit uses these before stock or AI images, only in this campaign's clips."),
+      state.error && h("div", { className: "error-box", role: "alert" }, state.error),
+      h(
+        "div",
+        { className: "row wrap", style: { gap: "8px", alignItems: "end" } },
+        h("label", { className: "stack" }, h("span", { className: "small" }, "Name (e.g. the product)"), h("input", { value: state.label, maxLength: 200, disabled: state.busy, onChange: (e) => v.setCampaignAssetLabel(campaignId, e.target.value) })),
+        h(
+          "label",
+          { className: "btn" },
+          state.busy ? "Uploading…" : "Upload image or video",
+          h("input", { type: "file", accept: "image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm", hidden: true, disabled: state.busy, onChange: (e) => { v.uploadCampaignAsset(campaignId, e.target.files[0]); e.target.value = ""; } }),
+        ),
+      ),
+      h(
+        "ul",
+        { className: "row wrap", style: { listStyle: "none", padding: 0, gap: "12px" } },
+        state.items.map((a) =>
+          h(
+            "li",
+            { key: a.id, className: "stack", style: { width: 120 } },
+            a.thumbUrl && h("img", { src: v.mediaUrl(a.thumbUrl), alt: a.label || "Campaign asset", style: { width: 120, height: 120, objectFit: "cover", borderRadius: 8 } }),
+            h("span", { className: "small" }, a.label || "(no name)"),
+            h("button", { className: "btn sm", onClick: () => v.deleteCampaignAsset(campaignId, a.id) }, "Delete"),
           ),
         ),
       ),
@@ -239,6 +364,7 @@
           ),
           h(Segments, { v, edl }),
           h(Shots, { v, edl }),
+          h(Overlays, { v, edl, edit }),
           h(Render, { v, edit }),
           h("details", { className: "panel pad" }, h("summary", null, "Redraft with other settings"), h(Settings, { v, form: s.form, starting: false })),
           h(Versions, { v }),
@@ -246,5 +372,5 @@
     );
   }
 
-  root.ShortsSmartEditUI = { SmartEdit };
+  root.ShortsSmartEditUI = { SmartEdit, CampaignAssets };
 })(window);

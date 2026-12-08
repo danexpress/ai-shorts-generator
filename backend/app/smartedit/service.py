@@ -29,14 +29,20 @@ from ..campaigns.service import CampaignService, require_render_compliance
 from ..captions.presets import PRESETS
 from ..db_models import ProjectRecord, TranscriptRecord, UploadRecord
 from ..errors import ApiError
+from ..llm import LLMUnavailable
 from ..renderer import RendererUnavailable, RenderFailed, ffmpeg_path
 from ..rendering import record_render
 from ..social.models import SocialInput
 from ..store import Store
 from ..story import music
+from .assets import asset_dir, context_assets, delete_asset, file_of
+from .assets import public as asset_public
+from .assets import signature as asset_signature
+from .assets import store as asset_store
+from .broll import Chooser, PlanFailed, overlay_for, plan
 from .compile import QUALITIES
 from .cutfinder import find_cuts
-from .db_models import EditRecord, EditVersionRecord
+from .db_models import EditAssetRecord, EditRecord, EditVersionRecord
 from .draft import lighter, rules_edl
 from .edl import EDL, Context, CutMap, EditRules, validate
 from .faces import build_detector, track
@@ -61,6 +67,8 @@ class SmartEditRequest(SocialInput):
     draft: Literal["ai", "rules"] = "ai"
     splitScreen: bool = True
     shotSeconds: float | None = Field(default=None, ge=1.0, le=10.0)
+    # With an AI draft: also plan B-roll and product visuals (part of the same action).
+    broll: bool = True
 
 
 class SmartEditRedraftRequest(SocialInput):
@@ -69,6 +77,7 @@ class SmartEditRedraftRequest(SocialInput):
     draft: Literal["ai", "rules"] | None = None
     splitScreen: bool | None = None
     shotSeconds: float | None = Field(default=None, ge=1.0, le=10.0)
+    broll: bool | None = None
 
 
 class EdlSave(SocialInput):
@@ -110,6 +119,27 @@ class SmartEditRenderView(BaseModel):
     previewUrl: str | None
 
 
+class SmartEditAssetView(BaseModel):
+    id: str
+    campaignId: str | None
+    source: str  # campaign | pexels | pixabay | flux | hf | card
+    kind: str  # campaign | stock | ai | graphic
+    media: str  # image | video
+    width: int | None
+    height: int | None
+    duration: float | None
+    label: str | None
+    query: str | None
+    pageUrl: str | None
+    author: str | None
+    authorUrl: str | None
+    licence: str
+    licenceUrl: str | None
+    attribution: str | None
+    thumbUrl: str | None
+    createdAt: int
+
+
 class SmartEditView(BaseModel):
     id: str
     projectId: str
@@ -130,6 +160,9 @@ class SmartEditView(BaseModel):
     version: int
     edl: dict | None
     fixes: list[str]
+    broll: bool
+    moments: list[dict]  # B-roll moments: what was searched, scored and chosen or skipped
+    assets: list[SmartEditAssetView]  # assets the current version's overlays use
     render: SmartEditRenderView
     createdAt: int
     updatedAt: int
@@ -178,6 +211,8 @@ def context_for(db, settings, edit: EditRecord) -> Context:
         presets=set(PRESETS),
         music_tracks={t["id"] for t in music.available(settings)},
         speakers=set(speakers) if speakers else None,
+        assets=context_assets(db, edit.user_id),
+        campaign_id=campaign.id if campaign else None,
     )
 
 
@@ -216,6 +251,14 @@ def shot_seconds(edit: EditRecord) -> float:
     return edit.shot_seconds or PACING.get(edit.platform, 2.5)
 
 
+def used_assets(db, settings, edl: dict | None, now_s) -> list[dict]:
+    ids = {o["asset_id"] for o in (edl or {}).get("overlays", [])}
+    if not ids or settings is None:
+        return []
+    rows = db.scalars(select(EditAssetRecord).where(EditAssetRecord.id.in_(ids)))
+    return [asset_public(settings, a, now_s or 0) for a in rows]
+
+
 def view(db, edit: EditRecord, settings=None, now_s: float | None = None) -> dict:
     current = version_record(db, edit)
     preview_url = None
@@ -243,6 +286,9 @@ def view(db, edit: EditRecord, settings=None, now_s: float | None = None) -> dic
         "version": edit.version,
         "edl": current.edl if current else None,
         "fixes": current.fixes if current else [],
+        "broll": edit.broll is not False,
+        "moments": edit.moments or [],
+        "assets": used_assets(db, settings, current.edl if current else None, now_s),
         "render": {
             "status": edit.render_status,
             "quality": edit.render_quality,
@@ -311,6 +357,7 @@ class SmartEditService:
                 draft_mode=body.draft,
                 split_screen=body.splitScreen,
                 shot_seconds=body.shotSeconds,
+                broll=body.broll,
                 status="queued",
                 version=0,
                 attempts=0,
@@ -361,6 +408,8 @@ class SmartEditService:
                 edit.split_screen = body.splitScreen
             if body.shotSeconds is not None:
                 edit.shot_seconds = body.shotSeconds
+            if body.broll is not None:
+                edit.broll = body.broll
             edit.status, edit.error, edit.attempts, edit.updated_at = "queued", None, 0, now
             return self.view(db, edit)
 
@@ -466,6 +515,68 @@ class SmartEditService:
             edit.updated_at = self.now()
             return self.view(db, edit)
 
+    # ---------- assets ----------
+
+    def assets(self, user_id: str, campaign_id: str | None = None) -> list[dict]:
+        """The creator's asset library (optionally one campaign's uploads), newest first."""
+        with self.database.transaction() as db:
+            query = select(EditAssetRecord).where(EditAssetRecord.user_id == user_id)
+            if campaign_id:
+                self.owned_campaign(db, user_id, campaign_id)
+                query = query.where(EditAssetRecord.campaign_id == campaign_id)
+            rows = db.scalars(query.order_by(EditAssetRecord.created_at.desc()).limit(500))
+            return [asset_public(self.settings, a, self.clock()) for a in rows]
+
+    def owned_campaign(self, db, user_id: str, campaign_id: str) -> CampaignRecord:
+        campaign = db.get(CampaignRecord, campaign_id)
+        if campaign is None or campaign.user_id != user_id:
+            raise ApiError("NOT_FOUND", "Campaign not found.", 404)
+        return campaign
+
+    def add_campaign_asset(
+        self, user_id: str, campaign_id: str, path: Path, content_type: str, label: str | None
+    ) -> dict:
+        """Keep a file the campaign supplied (logo, product shot, screen recording)."""
+        with self.database.transaction() as db:
+            campaign = self.owned_campaign(db, user_id, campaign_id)
+            record = asset_store(
+                db,
+                self.settings,
+                user_id=user_id,
+                path=path,
+                content_type=content_type,
+                source="campaign",
+                kind="campaign",
+                licence=f"Supplied by the {campaign.name} campaign for its clips",
+                now=self.now(),
+                ffmpeg=ffmpeg_path(self.settings.ffmpeg_binary),
+                campaign_id=campaign_id,
+                label=(label or "").strip()[:200] or None,
+            )
+            return asset_public(self.settings, record, self.clock())
+
+    def delete_asset(self, user_id: str, asset_id: str) -> None:
+        with self.database.transaction() as db:
+            record = db.get(EditAssetRecord, asset_id)
+            if record is None or record.user_id != user_id:
+                raise ApiError("NOT_FOUND", "Asset not found.", 404)
+            delete_asset(db, self.settings, record)
+
+    def thumb_file(self, asset_id: str, expires: int, signature: str) -> Path:
+        now = int(self.clock())
+        expected = asset_signature(asset_id, expires, self.settings.media_signing_key)
+        if expires <= now or not hmac.compare_digest(signature, expected):
+            raise ApiError("UNAUTHENTICATED", "This link is invalid or expired.", 401)
+        with self.database.transaction() as db:
+            record = db.get(EditAssetRecord, asset_id)
+            if record is None or not record.thumb_name:
+                raise ApiError("NOT_FOUND", "Thumbnail not found.", 404)
+            root = asset_dir(self.settings)
+            path = (root / record.thumb_name).resolve()
+        if path.parent != root or not path.is_file():
+            raise ApiError("NOT_FOUND", "Thumbnail not found.", 404)
+        return path
+
     def preview_file(self, edit_id: str, expires: int, signature: str) -> Path:
         now = int(self.clock())
         expected = preview_signature(edit_id, expires, self.settings.media_signing_key)
@@ -500,12 +611,16 @@ class SmartEditRunner:
         embedder=None,
         detector=None,
         models=None,
+        vision=None,
+        broll_sources=None,
     ):
         self.database, self.settings, self.clock = database, settings, clock
         self.owner = "smr_" + uuid.uuid4().hex[:20]
         # None: build lazily from settings; False: don't use one.
         self._aligner, self._embedder, self._detector = aligner, embedder, detector
         self._models = models  # callable -> [cheap model, escalation model]
+        self._vision = vision  # vision model for the relevance check (False: none)
+        self.broll_sources = broll_sources or {}  # tests: stock=[...], ai=..., http=...
         self.campaigns = CampaignService(database, settings, clock)
 
     def now(self) -> int:
@@ -538,6 +653,81 @@ class SmartEditRunner:
                 8000,
             ),
         ]
+
+    def vision(self):
+        if self._vision is None:
+            model = self.settings.smartedit_vision_model
+            if model == "demo" or model.startswith("openai:"):
+                self._vision = False  # the relevance check sends images to Claude
+            else:
+                from ..llm_openai import build_llm
+
+                self._vision = build_llm(
+                    self.settings, model, "low", "default", "B-roll check", 2000
+                )
+        return self._vision or None
+
+    def add_broll(self, edit_id, edl, words, user_id, campaign_id, rules, sponsored):
+        """Plan and choose B-roll for `edl`. Returns (edl, moments, image cost, models, notes)."""
+        cut_map = CutMap(edl.segments)
+        heard = cut_map.words(words)
+        planners = self.models()[:1]
+        if not planners or not heard:
+            return edl, [], 0.0, [], ["B-roll wasn't planned: no AI model is configured."]
+        chooser = Chooser(
+            self.database,
+            self.settings,
+            user_id=user_id,
+            campaign_id=campaign_id,
+            rules=rules,
+            sponsored=sponsored,
+            now=self.now(),
+            ffmpeg=ffmpeg_path(self.settings.ffmpeg_binary),
+            vision=self.vision(),
+            **self.broll_sources,
+        )
+        used = planners + ([chooser.vision] if chooser.vision else [])
+        try:
+            moments = plan(
+                planners[0],
+                heard,
+                cut_map.duration,
+                self.settings.smartedit_max_overlays,
+                chooser.labels(),
+            )
+        except (PlanFailed, LLMUnavailable) as exc:
+            return edl, [], 0.0, used, [f"B-roll wasn't planned: {str(exc)[:300]}"]
+        for moment in moments:
+            try:
+                chooser.choose(moment)
+            except Exception as exc:  # noqa: BLE001 - one moment never sinks the edit
+                logger.warning("B-roll for %s failed: %s", edit_id, exc)
+                moment["asset_id"], moment["skipped"] = None, "Finding an asset failed."
+        chosen = [m for m in moments if m.get("asset_id")]
+        notes = []
+        if not chosen:
+            notes.append("No B-roll was added: no source had a fitting, usable asset.")
+            return edl, moments, chooser.cost, used, notes
+        with self.database.transaction() as db:
+            media = {
+                a.id: a.media
+                for a in db.scalars(
+                    select(EditAssetRecord).where(
+                        EditAssetRecord.id.in_([m["asset_id"] for m in chosen])
+                    )
+                )
+            }
+            ctx = context_for(db, self.settings, db.get(EditRecord, edit_id))
+        with_broll = edl.model_copy(deep=True)
+        with_broll.overlays = [
+            overlay_for(m, number, media.get(m["asset_id"], "image"))
+            for number, m in enumerate(chosen, 1)
+        ]
+        result = validate(with_broll, ctx)
+        if not result.ok:
+            notes.append("B-roll was left out: " + " ".join(result.errors)[:300])
+            return edl, moments, chooser.cost, used, notes
+        return result.edl, moments, chooser.cost, used, notes + result.fixes
 
     def claim(self) -> tuple[str, str] | None:
         now = self.now()
@@ -688,6 +878,8 @@ class SmartEditRunner:
             aggressiveness, platform = edit.aggressiveness, edit.platform
             pacing = shot_seconds(edit)
             split = edit.split_screen is not False
+            want_broll = edit.broll is not False
+            campaign_id = ctx.campaign_id
         result, author, model_used, fixes, models = None, "rules", None, [], []
         if not ctx.rules.allow_edits:
             aggressiveness = "off"
@@ -724,44 +916,53 @@ class SmartEditRunner:
                     )
                 break
             level = lighter(level)
+        final, moments, image_cost = None, None, 0.0
+        if result is not None:
+            edl = result.edl
+            edl.meta.shot_seconds, edl.meta.split_screen = pacing, split
+            emphasis = set(edl.subtitles.emphasis) or emphasis_guess(timing.words)
+            if ctx.rules.allow_edits:
+                edl.shots = plan_shots(edl, timing.words, faces, emphasis)
+            else:  # no punch-ins: reframing only
+                edl.shots = [
+                    shot.model_copy(
+                        update={"framing": shot.framing.model_copy(update={"zoom": 1.0})}
+                    )
+                    for shot in plan_shots(edl, timing.words, faces, set())
+                ]
+            final = validate(edl, ctx)
+            if not final.ok:  # shots never break a valid edit; keep the unshot one
+                fixes.append("Shot planning was skipped: " + " ".join(final.errors)[:300])
+                final = result
+            fixes += final.fixes
+            final_edl = final.edl
+            if mode == "ai" and want_broll and self.settings.smartedit_max_overlays > 0:
+                if not ctx.rules.allow_broll:
+                    fixes.append("The brief bans B-roll, so none was added.")
+                else:
+                    final_edl, moments, image_cost, broll_models, notes = self.add_broll(
+                        edit_id, final_edl, timing.words, user_id, campaign_id, ctx.rules,
+                        campaign_id is not None,
+                    )  # fmt: skip
+                    models = list(models) + broll_models
+                    fixes += notes
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)
             if edit is None or edit.lease_owner != self.owner:
                 return
-            cost = 0.0
+            cost = image_cost
             for model in models:
                 usage = getattr(model, "usage", None)
                 record_tokens(db, user_id, "smart_edit_draft", usage, self.now())
                 cost += getattr(usage, "cost", 0) or 0
-            if result is None:
+            if final is None:
                 edit.status = "failed"
                 edit.error = "No edit of this clip fits the brief's length."
             else:
-                edl = result.edl
-                edl.meta.shot_seconds, edl.meta.split_screen = pacing, split
-                emphasis = set(edl.subtitles.emphasis) or emphasis_guess(timing.words)
-                if ctx.rules.allow_edits:
-                    edl.shots = plan_shots(edl, timing.words, faces, emphasis)
-                else:  # no punch-ins: reframing only
-                    edl.shots = [
-                        shot.model_copy(
-                            update={"framing": shot.framing.model_copy(update={"zoom": 1.0})}
-                        )
-                        for shot in plan_shots(edl, timing.words, faces, set())
-                    ]
-                final = validate(edl, ctx)
-                if not final.ok:  # shots never break a valid edit; keep the unshot one
-                    final = result
-                    fixes.append("Shot planning was skipped: " + " ".join(final.errors)[:300])
+                if moments is not None:
+                    edit.moments = moments
                 save_version(
-                    db,
-                    edit,
-                    final.edl,
-                    author,
-                    fixes + final.fixes,
-                    self.now(),
-                    model_used,
-                    round(cost, 6),
+                    db, edit, final_edl, author, fixes, self.now(), model_used, round(cost, 6)
                 )
                 edit.status, edit.error, edit.attempts = "ready", None, 0
             edit.lease_owner = edit.lease_until = None
@@ -796,11 +997,21 @@ class SmartEditRunner:
                 end = round(min(campaign.disclosure_seconds, duration), 3)
                 disclosure = {"text": campaign.disclosure_text, "start": 0.0, "end": end}
             words, version = edit.words or [], edit.render_version
+            files = {}
+            for asset in db.scalars(
+                select(EditAssetRecord).where(
+                    EditAssetRecord.id.in_([o.asset_id for o in edl.overlays])
+                )
+            ):
+                path = file_of(self.settings, asset)
+                if path is None:
+                    raise ApiError("ASSET_EXPIRED", f"B-roll file for {asset.id} is missing.", 410)
+                files[asset.id] = (str(path), asset.media)
         if quality.name == "preview":
             root = preview_dir(self.settings)
             name = f"{edit_id}-v{version}.mp4"
             seconds, _ = render_edl(
-                self.settings, edl, words, source, root / name, quality, disclosure
+                self.settings, edl, words, source, root / name, quality, disclosure, files
             )
             with self.database.transaction() as db:
                 edit = db.get(EditRecord, edit_id)
@@ -817,7 +1028,7 @@ class SmartEditRunner:
         root = (self.settings.media_dir / "renders").resolve()
         destination = root / (render_id + ".mp4")
         seconds, snapshot = render_edl(
-            self.settings, edl, words, source, destination, quality, disclosure
+            self.settings, edl, words, source, destination, quality, disclosure, files
         )
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)

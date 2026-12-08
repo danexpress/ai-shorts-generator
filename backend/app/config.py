@@ -313,6 +313,32 @@ class Settings:
     smartedit_models_dir: str = field(
         default_factory=lambda: os.environ.get("SMARTEDIT_MODELS_DIR", "").strip()
     )
+    # Smart Edit B-roll: stock sources (free API keys), AI images and the relevance check.
+    pexels_api_key: str = field(
+        default_factory=lambda: os.environ.get("PEXELS_API_KEY", "").strip()
+    )
+    pixabay_api_key: str = field(
+        default_factory=lambda: os.environ.get("PIXABAY_API_KEY", "").strip()
+    )
+    # flux (local) | hf (Hugging Face Inference, needs HF_TOKEN) | openai | none
+    smartedit_image_provider: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_IMAGE_PROVIDER", "flux").strip().lower()
+    )
+    hf_image_model: str = field(
+        default_factory=lambda: os.environ.get(
+            "HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell"
+        ).strip()
+    )
+    smartedit_vision_model: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_VISION_MODEL", "claude-haiku-5-5").strip()
+    )
+    smartedit_max_overlays: int = field(
+        default_factory=lambda: max(0, min(8, int(os.environ.get("SMARTEDIT_MAX_OVERLAYS", "4"))))
+    )
+    # Relevance score (0-10) an asset needs to be used; below it, the next source is tried.
+    smartedit_relevance_min: float = field(
+        default_factory=lambda: float(os.environ.get("SMARTEDIT_RELEVANCE_MIN", "6"))
+    )
     # How often the API deletes expired sources, renders and analyses (0 turns it off).
     retention_interval_seconds: float = field(
         default_factory=lambda: float(os.environ.get("RETENTION_INTERVAL_SECONDS", "300"))

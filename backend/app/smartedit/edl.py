@@ -212,8 +212,9 @@ class EditRules:
 class Context:
     source_duration: float
     words: list[dict] = field(default_factory=list)  # source-time words with ids
-    # asset id -> {"kind": "campaign" | "stock" | "ai", "licence": str | None}
+    # asset id -> {"kind": campaign|stock|ai|graphic, "licence", "campaign_id"}
     assets: dict[str, dict] = field(default_factory=dict)
+    campaign_id: str | None = None  # the campaign this clip belongs to
     rules: EditRules = field(default_factory=EditRules)
     min_seconds: float | None = None
     max_seconds: float | None = None
@@ -364,6 +365,13 @@ def validate(edl: EDL, ctx: Context) -> Result:
         asset = ctx.assets.get(overlay.asset_id)
         if asset is None:
             fixes.append(f"Removed overlay {overlay.id}: its asset no longer exists.")
+            continue
+        owner = asset.get("campaign_id")
+        if asset.get("kind") == "campaign" and owner and owner != ctx.campaign_id:
+            errors.append(
+                f"Overlay {overlay.id} uses another campaign's asset; "
+                "a campaign's assets can only be used in its own clips."
+            )
             continue
         if not asset.get("licence"):
             errors.append(

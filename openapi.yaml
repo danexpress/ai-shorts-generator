@@ -4990,6 +4990,164 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
       security: []
+  /v1/smart-edit-assets:
+    get:
+      tags:
+      - Smart Edit
+      summary: List Assets
+      description: The creator's B-roll and product assets, with licence and credits (newest first).
+      operationId: listSmartEditAssets
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaignId
+        in: query
+        required: false
+        schema:
+          title: Campaignid
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SmartEditAssetView'
+                title: Response Listsmarteditassets
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edit-assets/{id}:
+    delete:
+      tags:
+      - Smart Edit
+      summary: Delete Asset
+      operationId: deleteSmartEditAsset
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/smart-edit-assets/{id}/thumb:
+    get:
+      tags:
+      - Smart Edit
+      summary: Asset Thumb
+      operationId: streamSmartEditAssetThumb
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      - name: expires
+        in: query
+        required: true
+        schema:
+          type: integer
+          title: Expires
+      - name: signature
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Signature
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security: []
+  /v1/campaigns/{campaign_id}/assets:
+    post:
+      tags:
+      - Smart Edit
+      summary: Upload Campaign Asset
+      description: 'Upload a campaign''s own asset (raw body: a JPEG, PNG or WebP image, or an MP4, MOV
+
+        or WebM video, at most 200 MB). Smart Edit prefers these over stock and AI images.'
+      operationId: uploadCampaignAsset
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      - name: label
+        in: query
+        required: false
+        schema:
+          title: Label
+          type: string
+          maxLength: 200
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartEditAssetView'
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -10751,6 +10909,10 @@ components:
           maximum: 10.0
           minimum: 1.0
           nullable: true
+        broll:
+          type: boolean
+          title: Broll
+          default: true
       additionalProperties: false
       type: object
       title: SmartEditRequest
@@ -10831,6 +10993,20 @@ components:
             type: string
           type: array
           title: Fixes
+        broll:
+          type: boolean
+          title: Broll
+        moments:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Moments
+        assets:
+          items:
+            $ref: '#/components/schemas/SmartEditAssetView'
+          type: array
+          title: Assets
         render:
           $ref: '#/components/schemas/SmartEditRenderView'
         createdAt:
@@ -10860,6 +11036,9 @@ components:
       - version
       - edl
       - fixes
+      - broll
+      - moments
+      - assets
       - render
       - createdAt
       - updatedAt
@@ -10951,6 +11130,10 @@ components:
           maximum: 10.0
           minimum: 1.0
           nullable: true
+        broll:
+          title: Broll
+          type: boolean
+          nullable: true
       additionalProperties: false
       type: object
       title: SmartEditRedraftRequest
@@ -10966,6 +11149,95 @@ components:
       additionalProperties: false
       type: object
       title: SmartEditRenderRequest
+    SmartEditAssetView:
+      properties:
+        id:
+          type: string
+          title: Id
+        campaignId:
+          title: Campaignid
+          type: string
+          nullable: true
+        source:
+          type: string
+          title: Source
+        kind:
+          type: string
+          title: Kind
+        media:
+          type: string
+          title: Media
+        width:
+          title: Width
+          type: integer
+          nullable: true
+        height:
+          title: Height
+          type: integer
+          nullable: true
+        duration:
+          title: Duration
+          type: number
+          nullable: true
+        label:
+          title: Label
+          type: string
+          nullable: true
+        query:
+          title: Query
+          type: string
+          nullable: true
+        pageUrl:
+          title: Pageurl
+          type: string
+          nullable: true
+        author:
+          title: Author
+          type: string
+          nullable: true
+        authorUrl:
+          title: Authorurl
+          type: string
+          nullable: true
+        licence:
+          type: string
+          title: Licence
+        licenceUrl:
+          title: Licenceurl
+          type: string
+          nullable: true
+        attribution:
+          title: Attribution
+          type: string
+          nullable: true
+        thumbUrl:
+          title: Thumburl
+          type: string
+          nullable: true
+        createdAt:
+          type: integer
+          title: Createdat
+      type: object
+      required:
+      - id
+      - campaignId
+      - source
+      - kind
+      - media
+      - width
+      - height
+      - duration
+      - label
+      - query
+      - pageUrl
+      - author
+      - authorUrl
+      - licence
+      - licenceUrl
+      - attribution
+      - thumbUrl
+      - createdAt
+      title: SmartEditAssetView
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.

@@ -13,7 +13,7 @@
 import math
 from dataclasses import dataclass
 
-from .edl import EDL, CutMap, Shot
+from .edl import EDL, CutMap, Overlay, Shot
 
 PAN_SECONDS = 0.4
 
@@ -84,6 +84,58 @@ def shot_filter(
     return f"crop={w}:{h}:{x}:{y},scale={out_w}:{out_h},setsar=1"
 
 
+TRANSITION = 0.3  # seconds a zoom or slide transition takes
+POSITIONS = {
+    "full": ("(W-w)/2", "(H-h)/2"),
+    "center": ("(W-w)/2", "(H-h)/2"),
+    "top": ("(W-w)/2", "H*0.14"),
+    "bottom": ("(W-w)/2", "H*0.60"),
+    "top_left": ("W*0.05", "H*0.14"),
+    "top_right": ("W*0.95-w", "H*0.14"),
+}
+
+
+def overlay_filter(overlay: Overlay, media: str, out_w: int, out_h: int, fps: int) -> str:
+    """Filters from an overlay's input to its picture: size, motion and fade-in."""
+    duration = max(0.1, overlay.end - overlay.start)
+    steps = [f"fps={fps}"] if media == "video" else []
+    grow = []  # parts of a per-frame size factor
+    if overlay.transition == "zoom":
+        grow.append(f"0.15*max(0,1-t/{TRANSITION})")
+    if overlay.motion == "kenburns" and media == "image":
+        grow.append(f"0.08*t/{duration:.3f}")
+    factor = "(1+" + "+".join(grow) + ")" if grow else None
+    if overlay.style == "cutaway":
+        steps.append(
+            f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
+            f"crop={out_w}:{out_h},setsar=1"
+        )
+        if factor:
+            steps.append(
+                f"scale=w='trunc({out_w}*{factor}/2)*2':h=-2:eval=frame,crop={out_w}:{out_h}"
+            )
+    else:
+        width = even(out_w * (0.46 if overlay.style == "pip" else 0.84))
+        steps.append(f"scale={width}:-2,setsar=1")
+        if overlay.style == "pip":
+            border = max(2, out_w // 135)
+            steps.append(f"pad=iw+{2 * border}:ih+{2 * border}:{border}:{border}:color=white")
+        if factor:
+            steps.append(f"scale=w='trunc(iw*{factor}/2)*2':h=-2:eval=frame")
+    steps.append("format=rgba")
+    if overlay.transition != "cut":
+        steps.append("fade=t=in:st=0:d=0.15:alpha=1")
+    return ",".join(steps)
+
+
+def overlay_position(overlay: Overlay) -> tuple[str, str]:
+    x, y = POSITIONS["full" if overlay.style == "cutaway" else overlay.position]
+    if overlay.transition == "slide" and overlay.style != "cutaway":
+        # Slides in from the right edge over TRANSITION seconds.
+        x = f"({x})+(W-({x}))*max(0,1-(t-{overlay.start:.3f})/{TRANSITION})"
+    return x, y
+
+
 def frame_at(t: float, fps: int) -> int:
     return round(t * fps)
 
@@ -96,8 +148,10 @@ def build(
     ffmpeg: str = "ffmpeg",
     ass_filter: str | None = None,
     has_audio: bool = True,
+    assets: dict[str, tuple[str, str]] | None = None,
 ) -> list[str]:
-    """The FFmpeg command for `edl` at `quality`."""
+    """The FFmpeg command for `edl` at `quality`. `assets` maps an overlay's asset id to
+    (file path, "image" or "video"); overlays without a file are left out."""
     fps = edl.canvas.fps
     out_w, out_h = quality.width, quality.height
     cut_map = CutMap(edl.segments)
@@ -154,10 +208,31 @@ def build(
     graph.append(
         "".join(f"[{v}]" for v in video_labels) + f"concat=n={len(video_labels)}:v=1:a=0[vcat]"
     )
+    # Overlays sit on the finished timeline (output seconds); the speaker's audio goes on.
+    chain, next_input = "vcat", len(edl.segments)
+    for number, overlay in enumerate(sorted(edl.overlays, key=lambda o: o.start)):
+        path, media = (assets or {}).get(overlay.asset_id, (None, None))
+        if path is None:
+            continue
+        duration = overlay.end - overlay.start
+        if media == "image":
+            args += ["-loop", "1", "-framerate", str(fps), "-t", f"{duration:.3f}", "-i", path]
+        else:
+            args += ["-stream_loop", "-1", "-t", f"{duration:.3f}", "-i", path]
+        graph.append(
+            f"[{next_input}:v:0]{overlay_filter(overlay, media, out_w, out_h, fps)},"
+            f"setpts=PTS-STARTPTS+{overlay.start:.3f}/TB[ov{number}]"
+        )
+        x, y = overlay_position(overlay)
+        graph.append(
+            f"[{chain}][ov{number}]overlay=x='{x}':y='{y}':"
+            f"enable='between(t,{overlay.start:.3f},{overlay.end:.3f})':eof_action=pass[b{number}]"
+        )
+        chain, next_input = f"b{number}", next_input + 1
     graph.append(
         "".join(f"[{a}]" for a in audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[aout]"
     )
-    graph.append(f"[vcat]{ass_filter or 'null'},format=yuv420p[vout]")
+    graph.append(f"[{chain}]{ass_filter or 'null'},format=yuv420p[vout]")
     args += [
         "-filter_complex", ";".join(graph),
         "-map", "[vout]", "-map", "[aout]",

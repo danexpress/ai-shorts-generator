@@ -478,7 +478,7 @@ A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make fa
 
 ## Smart Edit
 
-Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phases 1–2 of 6 are built: word timing, speaker labels, cut candidates and the EDL core; then multi-shot edits, the renderer and the Smart Edit screen. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
+Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phases 1–3 of 6 are built: word timing, speaker labels, cut candidates and the EDL core; multi-shot edits, the renderer and the Smart Edit screen; and B-roll and product visuals. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
 
 - **Start one:** `POST /v1/projects/{id}/clips/{clipId}/smart-edits {draft: ai|rules, aggressiveness: off|light|medium|high, platform: any|shorts|tiktok|reels, splitScreen, shotSeconds}` (`GET` on the same path lists the clip's edits). The processing worker then:
   1. re-aligns only that clip's words with WhisperX (`SMARTEDIT_ALIGN=whisperx`, the default) and records each word's confidence. Without WhisperX the transcript's timing is used and marked approximate;
@@ -515,17 +515,36 @@ Automatic multi-shot edits of a clip, described by a versioned **edit decision l
     - unknown subtitle styles or music;
     - anything the campaign bans.
 - **Campaign rules:** campaigns now have `allow_broll`, `allow_stock`, `allow_ai_images`, `allow_edits` and `allow_music`. Each is true unless the brief bans it, and brief extraction sets them. A ban blocks any EDL containing that element.
+- **B-roll and product visuals** (`app/smartedit/broll.py`, `sources.py`, `relevance.py`). With an AI draft and `broll: true` (the default; part of the same AI action):
+  1. `SMARTEDIT_MODEL` picks up to `SMARTEDIT_MAX_OVERLAYS` (default 4) moments worth illustrating: products, places, numbers, claims, things. Answers are in word ids, the opening second is skipped, and overlays are at least 0.8 s apart. Each moment gets a stock query (objects, places and actions only: never names, faces, brands or logos), an image prompt and a style: full-screen cutaway (the speaker keeps talking), picture-in-picture, product card (a campaign asset with its label) or stat callout (a big number or short claim).
+  2. Sources are tried in order, skipping any the brief bans:
+     1. the campaign's own assets, matched by name (upload them on the campaign page or with `POST /v1/campaigns/{id}/assets?label=…`: JPEG, PNG or WebP images, or MP4, MOV or WebM videos up to 120 s and 200 MB). A campaign's assets are only ever used in its own clips;
+     2. Pexels (`PEXELS_API_KEY`), then Pixabay (`PIXABAY_API_KEY`), through their official search APIs;
+     3. AI images: `SMARTEDIT_IMAGE_PROVIDER=flux` (local, about 50 s an image on Apple silicon), `hf` (Hugging Face Inference, `HF_IMAGE_MODEL`, needs `HF_TOKEN`), `openai`, or `none`. Stills get a slow Ken Burns move.
+  3. Each source's candidates are scored by the vision relevance check (`SMARTEDIT_VISION_MODEL`, default `claude-haiku-5-5`, sent small thumbnails only): 0–10 fit against what is said. Below `SMARTEDIT_RELEVANCE_MIN` (default 6) the next source is tried. In a campaign clip, stock or AI images showing a recognisable person, logo or brand are refused, because the stock licences forbid implying endorsement or commercial use of brands. Unscored stock or AI images are never used; campaign assets need no score. With nothing fitting, the moment is skipped and the reason kept.
+  4. Only the chosen file is downloaded (size-capped). Every asset is stored once per creator by SHA-256 (`MEDIA_DIR/smartedit-assets/`) with its source, page link, author, licence, licence link and attribution. Assets can't be stored without a licence, and the validator rejects overlays of an asset without one. `GET /v1/smart-edit-assets` lists the library, with signed thumbnail links.
+  5. Stat callouts and product cards are drawn as transparent PNG cards (Montserrat).
+
+  **Stock API rules** (read December 2026; enforced in `sources.py`):
+  - Pexels: 200 requests an hour and 20,000 a month (the app stays under 190 an hour, per process); show a prominent link to Pexels and credit photographers where possible.
+  - Pixabay: 100 requests a minute (the app stays under 90); search results are cached for 24 hours (`MEDIA_DIR/smartedit-cache/search/`); images are downloaded, never hotlinked; no mass downloads.
+  - Either source answering HTTP 429 is paused for its `Retry-After`, and the next source is tried.
+  - The editor shows "Photos and videos provided by Pexels" / "from Pixabay" links and each asset's credit. Neither licence requires credit in the published video; the screen offers the credits to paste into a caption.
+  - Pexels' API terms page was unreachable, so its caching rules are unverified.
+  - Never scrapes Google, YouTube or social platforms.
 - **Rendering:** `POST /v1/smart-edits/{id}/render {quality: preview|final}` compiles the current version into one FFmpeg pass (`app/smartedit/compile.py`):
   - each segment is its own fast-seeked input, so a montage never decodes the footage in between;
   - video is cut on exact frame numbers from the cut map, so picture and sound stay in sync however many cuts there are;
   - shots are crops (a zoom is a smaller crop window, a split screen is two stacked 9:8 crops), and a "smooth" shot pans over 0.4 s;
-  - every cut gets an 8 ms audio fade (no pops), and subtitles retimed through the cut map are burned in.
+  - every cut gets an 8 ms audio fade (no pops), and subtitles retimed through the cut map are burned in;
+  - overlays are drawn on the finished timeline. Cutaways fill the frame, picture-in-picture is a bordered inset top right that slides in, cards zoom in, and stills get Ken Burns. The speaker's audio carries on underneath.
 
   The preview is 480×854 (`ultrafast`). It is served from a signed link (`/v1/smart-edit-previews/{id}`), isn't a render, and can't be posted. The final render is 1080×1920 and becomes a normal render: it is checked against the campaign brief first (render compliance plus the EDL's campaign rules) and fingerprinted with every source stretch it uses (`clip_fingerprints.source_ranges`). Duplicate detection compares the total overlapping footage, so two edits of the same moment still count as the same clip for the one-campaign rule. Deleting the project removes its Smart Edits and previews.
 - **Editing and versions:**
   - `PUT /v1/smart-edits/{id}/edl {edl, baseVersion}` saves a new version (409 if someone saved first). `POST /v1/smart-edits/{id}/check` validates without saving.
   - `GET /v1/smart-edits/{id}/versions` lists versions, and `POST …/versions/{n}/restore` makes an old one current again.
   - `POST /v1/smart-edits/{id}/retry` re-queues a failed edit. `POST /v1/smart-edits/{id}/redraft` drafts a new version with other settings (word timing and faces are cached).
+  - The screen's **B-roll and visuals** panel lists each overlay with its thumbnail, source and credit. You can switch between cutaway and picture-in-picture, swap in any asset from your library, move or remove an overlay, and see the moments that got no B-roll and why.
   - The **Smart Edit screen** shows the cuts (nudge either edge by 0.1 s, or remove one), the shots (toggle a punch-in), what was adjusted automatically, preview and final rendering, and the versions (restore any). Edits are checked before they're saved as a new version.
 
 ## Social publishing

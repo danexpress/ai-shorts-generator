@@ -63,6 +63,7 @@ def render_edl(
     destination: Path,
     quality: Quality,
     disclosure: dict | None = None,
+    assets: dict[str, tuple[str, str]] | None = None,
 ) -> tuple[float, dict | None]:
     """Render to `destination`; returns (seconds taken, caption snapshot)."""
     ass, snapshot = subtitles_ass(edl, words, disclosure)
@@ -79,6 +80,7 @@ def render_edl(
         executable,
         ass_filter,
         has_audio(source, executable),
+        assets,
     )
     started = time.monotonic()
     try:

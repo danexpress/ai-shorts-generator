@@ -98,6 +98,8 @@ class Database:
                 ("render_id", "VARCHAR(40)"),
                 ("preview_name", "VARCHAR(80)"),
                 ("preview_version", "INTEGER"),
+                ("broll", "BOOLEAN"),
+                ("moments", "JSON"),
             ],
             "users": [
                 ("google_sub", "VARCHAR(255)"),

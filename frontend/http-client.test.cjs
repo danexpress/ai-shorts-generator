@@ -776,6 +776,34 @@ test('smart edit: start, nudge a cut, save a version and render a preview', asyn
   assert.equal(JSON.stringify(calls), JSON.stringify([['list', 'prj_1', 'clp_1'], ['create', 'rules', 'high'], ['check', 9.9], ['save', 1], ['render', 'preview']]));
 });
 
+test('smart edit: overlays can be swapped and removed; campaign assets upload with a name', async t => {
+  const calls = [];
+  const edl = { segments: [{ id: 's1', start: 0, end: 5, role: 'body' }], shots: [], subtitles: {}, audio: {}, meta: { author: 'ai' },
+    overlays: [{ id: 'o1', asset_id: 'ast_stock', style: 'cutaway', start: 1, end: 3, position: 'full', transition: 'zoom', motion: 'kenburns' }] };
+  const library = [{ id: 'ast_stock', source: 'pexels', kind: 'stock', media: 'image' }, { id: 'ast_mug', source: 'campaign', kind: 'campaign', media: 'video', label: 'Mug' }];
+  const api = {
+    me: async () => session, listProjects: async () => [],
+    listSmartEditAssets: async (body, opts) => { calls.push(['assets', opts && opts.query ? opts.query.campaignId : null]); return opts && opts.query ? [] : library; },
+    uploadCampaignAsset: async (id, file, opts) => { calls.push(['upload', id, file.name, opts.query.label]); return {}; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.smartState({ edit: { id: 'sme_1', status: 'ready', version: 1, edl, assets: [], moments: [], render: {} } });
+  await page.loadSmartLibrary();
+  page.swapOverlayAsset('o1', 'ast_mug');
+  assert.equal(page.state.smartEdit.draft.overlays[0].asset_id, 'ast_mug');
+  assert.equal(page.state.smartEdit.draft.overlays[0].motion, 'none');  // a video doesn't get Ken Burns
+  page.setOverlayStyle('o1', 'pip');
+  assert.equal(page.state.smartEdit.draft.overlays[0].position, 'top_right');
+  page.removeOverlay('o1');
+  assert.equal(page.state.smartEdit.draft.overlays.length, 0);
+  page.campaignAssetsState('cmp_1', { label: 'Acme Mug' });
+  await page.uploadCampaignAsset('cmp_1', { name: 'mug.png', type: 'image/png' });
+  assert.equal(page.state.campaignAssets.cmp_1.label, '');
+  assert.equal(JSON.stringify(calls), JSON.stringify([['assets', null], ['upload', 'cmp_1', 'mug.png', 'Acme Mug'], ['assets', 'cmp_1']]));
+});
+
 test('report: timer, threshold and typed-in views go through the API', async t => {
   const calls = [];
   const report = { days: 7, campaigns: [{ campaign_id: 'cmp_1', campaign_name: 'Acme', hours: 2, posts: 1, views: 3000, estimated_usd: 6, paid_usd: null, earnings_per_hour: 3, earnings_basis: 'estimated', submission_approval_rate: null, review_approval_rate: 1, deprioritised: false }],
