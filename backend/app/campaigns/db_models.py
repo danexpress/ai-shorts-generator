@@ -50,6 +50,14 @@ class CampaignRecord(Base):
     budget_remaining_usd: Mapped[float | None] = mapped_column(Float)
     budget_alert_below_usd: Mapped[float | None] = mapped_column(Float)
     budget_updated_at: Mapped[int | None] = mapped_column(BigInteger)
+    # Smart Edit: what the brief allows. True unless the brief bans it.
+    allow_broll: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_stock: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_ai_images: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_edits: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_music: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Clip Factory: make this campaign's variants with Smart Edit (off by default).
+    smart_edit: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
 
@@ -101,6 +109,8 @@ class ClipFingerprintRecord(Base):
     project_id: Mapped[str] = mapped_column(String(40), index=True)
     source_start: Mapped[float] = mapped_column(Float)
     source_end: Mapped[float] = mapped_column(Float)
+    # Smart Edits keep several stretches: [[start, end], …]. None: just start–end.
+    source_ranges: Mapped[list | None] = mapped_column(JSON)
     hashes: Mapped[list] = mapped_column(JSON)  # 64-bit dHash per second, as hex
     created_at: Mapped[int] = mapped_column(BigInteger)
 

@@ -288,6 +288,68 @@ class Settings:
     ai_monthly_actions: int = field(
         default_factory=lambda: int(os.environ.get("AI_MONTHLY_ACTIONS", "100"))
     )
+    # Smart Edit word timing: "whisperx" forced alignment (needs `uv sync --extra smartedit`),
+    # or "" for Whisper's own word times (marked approximate).
+    smartedit_align: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_ALIGN", "whisperx").strip().lower()
+    )
+    # Label who is speaking (SpeechBrain speaker embeddings + clustering, no HF token).
+    smartedit_diarize: bool = field(
+        default_factory=lambda: (
+            os.environ.get("SMARTEDIT_DIARIZE", "true").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
+    )
+    # Smart Edit drafting: a cheap model, escalated once when its EDL fails validation.
+    smartedit_model: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_MODEL", "claude-haiku-5-5").strip()
+    )
+    smartedit_escalation_model: str = field(
+        default_factory=lambda: os.environ.get(
+            "SMARTEDIT_ESCALATION_MODEL", "claude-sonnet-5-5"
+        ).strip()
+    )
+    # Shared folder for downloaded vision models (face detector); empty: ~/.cache/…
+    smartedit_models_dir: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_MODELS_DIR", "").strip()
+    )
+    # Smart Edit B-roll: stock sources (free API keys), AI images and the relevance check.
+    pexels_api_key: str = field(
+        default_factory=lambda: os.environ.get("PEXELS_API_KEY", "").strip()
+    )
+    pixabay_api_key: str = field(
+        default_factory=lambda: os.environ.get("PIXABAY_API_KEY", "").strip()
+    )
+    # flux (local) | hf (Hugging Face Inference, needs HF_TOKEN) | openai | none
+    smartedit_image_provider: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_IMAGE_PROVIDER", "flux").strip().lower()
+    )
+    hf_image_model: str = field(
+        default_factory=lambda: os.environ.get(
+            "HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell"
+        ).strip()
+    )
+    smartedit_vision_model: str = field(
+        default_factory=lambda: os.environ.get("SMARTEDIT_VISION_MODEL", "claude-haiku-5-5").strip()
+    )
+    smartedit_max_overlays: int = field(
+        default_factory=lambda: max(0, min(8, int(os.environ.get("SMARTEDIT_MAX_OVERLAYS", "4"))))
+    )
+    # Relevance score (0-10) an asset needs to be used; below it, the next source is tried.
+    smartedit_relevance_min: float = field(
+        default_factory=lambda: float(os.environ.get("SMARTEDIT_RELEVANCE_MIN", "6"))
+    )
+    # Smart Edit daily caps per creator (UTC day): stock API requests, AI B-roll images,
+    # and what those images may cost (local FLUX is free).
+    smartedit_daily_stock_calls: int = field(
+        default_factory=lambda: int(os.environ.get("SMARTEDIT_DAILY_STOCK_CALLS", "100"))
+    )
+    smartedit_daily_images: int = field(
+        default_factory=lambda: int(os.environ.get("SMARTEDIT_DAILY_IMAGES", "20"))
+    )
+    smartedit_daily_image_usd: float = field(
+        default_factory=lambda: float(os.environ.get("SMARTEDIT_DAILY_IMAGE_USD", "2"))
+    )
     # How often the API deletes expired sources, renders and analyses (0 turns it off).
     retention_interval_seconds: float = field(
         default_factory=lambda: float(os.environ.get("RETENTION_INTERVAL_SECONDS", "300"))

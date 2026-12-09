@@ -476,6 +476,123 @@ A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make fa
 - `GET /v1/factory` shows folders, footage, clips per stage (including QA passed/discarded) and today's spend; `GET /v1/factory/projects/{id}/moments` lists moments with their variants and QA status.
 - **Hard rules** in tests: no browser automation, anti-detect, proxy or account-farm code (`tests/test_no_engagement.py`), plus the Clipper Mode posting gate.
 
+## Smart Edit
+
+Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. All 6 phases are built: word timing, speaker labels, cut candidates and the EDL core; multi-shot edits, the renderer and the Smart Edit screen; B-roll and product visuals; animated subtitles; the full renderer with the Clip Factory stage; and cost and quality guards.
+
+**Try it on any video** (no database or web app needed):
+
+```bash
+make smart-edit SOURCE=~/Movies/podcast.mp4 START=12 END=45            # -> smart-edit.mp4 (1080x1920)
+make smart-edit SOURCE=talk.mp4 START=0 END=30 OUT=short.mp4 STYLE=two-tone ARGS="--ai --emoji --aggressiveness high"
+```
+
+It transcribes the range, aligns words, labels speakers, tracks faces, drafts the edit (rules, or `--ai`), plans shots, renders with animated subtitles at −14 LUFS, and prints a JSON summary with the quality checks. It exits with status 2 if a check fails. B-roll needs the app. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
+
+- **Start one:** `POST /v1/projects/{id}/clips/{clipId}/smart-edits {draft: ai|rules, aggressiveness: off|light|medium|high, platform: any|shorts|tiktok|reels, splitScreen, shotSeconds}` (`GET` on the same path lists the clip's edits). The processing worker then:
+  1. re-aligns only that clip's words with WhisperX (`SMARTEDIT_ALIGN=whisperx`, the default) and records each word's confidence. Without WhisperX the transcript's timing is used and marked approximate;
+  2. labels speakers (`SMARTEDIT_DIARIZE=true`) with SpeechBrain's ECAPA speaker model and clustering. The model is downloaded once and needs no account or token. pyannote (WhisperX's own diarizer) isn't used because the WhisperX release that installs here needs pyannote 3.x, which fails with this torch/torchaudio;
+  3. finds cut candidates: silences, fillers ("um", "uh", plus "like" and "you know" only when used as fillers) and false starts (a repeated phrase or a cut-off word);
+  4. tracks faces with OpenCV's YuNet detector (a 230 KB MIT-licensed model, downloaded once to `~/.cache/ai-shorts-generator/models` or `SMARTEDIT_MODELS_DIR` and checked against a pinned SHA-256). OpenCV 5 dropped the old Haar detector, so without YuNet, framing stays centred;
+  5. drafts the EDL. **AI draft** (`draft: ai`, the default, one AI action): `SMARTEDIT_MODEL` (default `claude-haiku-5-5`) answers in word ids, never raw times. It chooses an optional hook from later in the clip (at most 3 s, moved to the front: montage mode), the stretches to keep and up to 8 emphasis words. Jump cuts are applied inside the kept stretches and the EDL is validated. Problems go back for one retry, then `SMARTEDIT_ESCALATION_MODEL` (default `claude-sonnet-5-5`) gets one try, and after that the rule-based draft is used, with the reason recorded. **Rules** (`draft: rules`, free): jump cuts only. If either makes the clip shorter than the brief allows, a gentler level is used. Token use is recorded per creator;
+  6. plans shots:
+     - framing follows the speaker's face, ignoring small moves (a dead zone);
+     - punch-ins from 100% to 115% alternate on emphasis words, at jump cuts, and whenever a shot runs past 1.5× the pacing target (average shot length: Shorts 2.6 s, Reels 2.3 s, TikTok 2 s, or `shotSeconds`);
+     - with two diarized speakers on camera, the shot follows whoever is talking. Each speaker is matched to the face whose mouth moves most while they speak; with no clear evidence, left to right;
+     - quick back-and-forth (turns under 1.5 s for at least 2.5 s) becomes a split screen, one speaker above the other (`splitScreen`).
+
+     A brief that bans edits gets no cuts and no zooms.
+
+  Timings are cached by source, range and transcript revision (`MEDIA_DIR/smartedit-cache/`).
+- **The EDL** has these parts:
+  - `segments` (source in/out, played in list order);
+  - `shots` (framing and zoom per segment);
+  - `overlays` (asset, output time, style, position, transition);
+  - `subtitles` (style, emphasis, emoji);
+  - `audio` (fades at cuts, music, target loudness);
+  - `meta`.
+
+  Words stay in source time. The cut map (`CutMap`) converts them to output time, so subtitles stay right after any re-cut.
+- **Validation** runs on every draft and save.
+  - It fixes small problems and records what it changed: cuts through a word snap to its edge, dead air before the first word is trimmed, framing stays inside the frame, and overlays whose asset is gone are dropped.
+  - It rejects structural ones:
+    - footage outside the source, or used twice;
+    - segments out of order (unless `meta.montage`, which must open with a hook of at most 3 s);
+    - a length outside the brief;
+    - unknown segments or speakers;
+    - overlays without a recorded licence, or clashing with each other;
+    - unknown subtitle styles or music;
+    - anything the campaign bans.
+- **Campaign rules:** campaigns now have `allow_broll`, `allow_stock`, `allow_ai_images`, `allow_edits` and `allow_music`. Each is true unless the brief bans it, and brief extraction sets them. A ban blocks any EDL containing that element.
+- **B-roll and product visuals** (`app/smartedit/broll.py`, `sources.py`, `relevance.py`). With an AI draft and `broll: true` (the default; part of the same AI action):
+  1. `SMARTEDIT_MODEL` picks up to `SMARTEDIT_MAX_OVERLAYS` (default 4) moments worth illustrating: products, places, numbers, claims, things. Answers are in word ids, the opening second is skipped, and overlays are at least 0.8 s apart. Each moment gets a stock query (objects, places and actions only: never names, faces, brands or logos), an image prompt and a style: full-screen cutaway (the speaker keeps talking), picture-in-picture, product card (a campaign asset with its label) or stat callout (a big number or short claim).
+  2. Sources are tried in order, skipping any the brief bans:
+     1. the campaign's own assets, matched by name (upload them on the campaign page or with `POST /v1/campaigns/{id}/assets?label=…`: JPEG, PNG or WebP images, or MP4, MOV or WebM videos up to 120 s and 200 MB). A campaign's assets are only ever used in its own clips;
+     2. Pexels (`PEXELS_API_KEY`), then Pixabay (`PIXABAY_API_KEY`), through their official search APIs;
+     3. AI images: `SMARTEDIT_IMAGE_PROVIDER=flux` (local, about 50 s an image on Apple silicon), `hf` (Hugging Face Inference, `HF_IMAGE_MODEL`, needs `HF_TOKEN`), `openai`, or `none`. Stills get a slow Ken Burns move.
+  3. Each source's candidates are scored by the vision relevance check (`SMARTEDIT_VISION_MODEL`, default `claude-haiku-5-5`, sent small thumbnails only): 0–10 fit against what is said. Below `SMARTEDIT_RELEVANCE_MIN` (default 6) the next source is tried. In a campaign clip, stock or AI images showing a recognisable person, logo or brand are refused, because the stock licences forbid implying endorsement or commercial use of brands. Unscored stock or AI images are never used; campaign assets need no score. With nothing fitting, the moment is skipped and the reason kept.
+  4. Only the chosen file is downloaded (size-capped). Every asset is stored once per creator by SHA-256 (`MEDIA_DIR/smartedit-assets/`) with its source, page link, author, licence, licence link and attribution. Assets can't be stored without a licence, and the validator rejects overlays of an asset without one. `GET /v1/smart-edit-assets` lists the library, with signed thumbnail links.
+  5. Stat callouts and product cards are drawn as transparent PNG cards (Montserrat).
+
+  **Stock API rules** (read December 2026; enforced in `sources.py`):
+  - Pexels: 200 requests an hour and 20,000 a month (the app stays under 190 an hour, per process); show a prominent link to Pexels and credit photographers where possible.
+  - Pixabay: 100 requests a minute (the app stays under 90); search results are cached for 24 hours (`MEDIA_DIR/smartedit-cache/search/`); images are downloaded, never hotlinked; no mass downloads.
+  - Either source answering HTTP 429 is paused for its `Retry-After`, and the next source is tried.
+  - The editor shows "Photos and videos provided by Pexels" / "from Pixabay" links and each asset's credit. Neither licence requires credit in the published video; the screen offers the credits to paste into a caption.
+  - Pexels' API terms page was unreachable, so its caching rules are unverified.
+  - Never scrapes Google, YouTube or social platforms.
+- **Animated subtitles** (`app/smartedit/subtitles.py`, `layout.py`, `styles.py`):
+  - **Timing:** subtitles are written as ASS from the aligned word times, retimed through the cut map, with one event per word starting at that word's time. A render test measures each word lighting up 3–30 ms after its aligned time (it must be within ±50 ms; one frame at 30 fps is 33 ms).
+  - **Layout:** 1–3 words per line (`subtitles.words_per_line`, capped by the style), with word-by-word highlight, or "fill" (everything said so far).
+  - **Motion:** the spoken word can pop (grow in over `pop_ms`), and lines can scale in or fade in.
+  - **Emphasis and emoji:** emphasis words (from the AI draft, or kept or removed on the screen) get the style's emphasis colour and size. The AI draft can also suggest up to 3 emoji for key words. They're only shown when `emoji_enabled` is on (off by default), in the bundled monochrome Noto Emoji font (OFL, `app/captions/fonts/NotoEmoji-Bold.ttf`; only its full Unicode character maps are kept, so libass finds the emoji).
+  - **Styles are JSON** (`app/smartedit/subtitle_presets/*.json`):
+    - Clean Bold, Creator Pop and Minimal Highlight have the same ids as the editor's caption presets, so saved edits keep working.
+    - The new ones are Bold Karaoke, Minimal, Boxed (an opaque box behind each line), Outline Pop and Two-Tone Highlight.
+    - Add your own as JSON files in `SUBTITLE_PRESETS_DIR` (same fields; a file with a built-in id replaces it). Each file is checked when loaded: one that doesn't parse, or names a font that isn't bundled, is skipped with a log line.
+    - `GET /v1/smart-edit-subtitle-styles` lists them.
+    - The normal editor's caption presets and the Clip Factory's variants are unchanged.
+  - **Safe zones:** text stays inside the platform's safe zone (approximate values for Shorts, TikTok and Reels; "any" uses the union). With placement `auto`, each line tries its style's height, then high, then the middle, and takes the first clear of faces (face tracking mapped through each shot's crop, split screens included) and inset overlays (picture-in-picture and cards) showing at the same time. `low`, `middle` and `high` pin it.
+  - **Screen:** the Smart Edit screen's **Subtitles** panel sets the style, words per line, position, emoji and emphasis.
+- **Rendering:** `POST /v1/smart-edits/{id}/render {quality: preview|final}` compiles the current version into one FFmpeg pass (`app/smartedit/compile.py`):
+  - each segment is its own fast-seeked input, so a montage never decodes the footage in between;
+  - video is cut on exact frame numbers from the cut map, so picture and sound stay in sync however many cuts there are;
+  - shots are crops (a zoom is a smaller crop window, a split screen is two stacked 9:8 crops), and a "smooth" shot pans over 0.4 s;
+  - every cut gets an 8 ms audio fade (no pops), and subtitles retimed through the cut map are burned in;
+  - sound: a quick audio-only pass measures the speech, then the single full pass applies the gain with a peak limiter. The result is −14 LUFS with peaks under −1.5 dBFS, the approach Story Mode's voiceovers use; tests measure each render at −14 ±1 LUFS and true peak ≤ −1 dBTP. An optional music bed (`audio.music`: a track from the music library, `STORY_MUSIC_DIR`) is set `under_voice_db` (default 18) below the measured speech and swells after the last word, using Story Mode's ducking;
+  - the render cache: each render's inputs are hashed (the EDL, the words, the quality, every asset's SHA-256, the subtitle style, the source, disclosure, hook and faces). Rendering an unchanged edit again reuses the previous file instantly, for previews and finals alike (no duplicate render record). Each render's time and cost (local: $0) are kept and shown;
+  - overlays are drawn on the finished timeline. Cutaways fill the frame, picture-in-picture is a bordered inset top right that slides in, cards zoom in, and stills get Ken Burns. The speaker's audio carries on underneath.
+
+  The preview is 480×854 (`ultrafast`). It is served from a signed link (`/v1/smart-edit-previews/{id}`), isn't a render, and can't be posted. The final render is 1080×1920 and becomes a normal render: it is checked against the campaign brief first (render compliance plus the EDL's campaign rules) and fingerprinted with every source stretch it uses (`clip_fingerprints.source_ranges`). Duplicate detection compares the total overlapping footage, so two edits of the same moment still count as the same clip for the one-campaign rule. Deleting the project removes its Smart Edits and previews.
+- **Clip Factory stage:** turn on "make this campaign's variants with Smart Edit" (`smart_edit`, off by default) on a campaign.
+  - Each approved moment's variants are then Smart Edits, running between mining and Auto-QA.
+  - The variants differ in cut pacing, shot length, whether B-roll is added, and subtitle style (`app/smartedit/factory.py`), and each keeps its hook line on screen.
+  - A variant waits in `editing` until its edit is drafted (`make factory` runs the Smart Edit step in every pass), then the render pool renders its EDL at final quality on this machine. QA checks it as usual, against the render's own length.
+  - Fingerprints cover every stretch used.
+  - AI drafts count against the factory's daily AI budget, not the monthly AI actions. Once that budget is spent, variants get jump cuts only, with a note.
+- **Retention:**
+  - Smart Edit previews are deleted after `render_retention_days` (7).
+  - A project's Smart Edits (they hold the transcript's words) are deleted with its analysis after `analysis_retention_days` (30).
+  - The cached word timings and face tracks go after the same 30 days, and cached stock searches after 24 hours.
+- **Golden render test:** `tests/test_smartedit_render.py` renders a fixed EDL (cuts, a punch-in, an inset overlay, karaoke subtitles) and compares perceptual hashes of frames at fixed times with `tests/fixtures/golden_smartedit.json` (within 8 of 64 bits, so encoder noise passes but a moved crop or caption doesn't). After an intended change to the output, rerun it with `UPDATE_GOLDEN=1`.
+- **Cost guards:**
+  - Drafting uses `SMARTEDIT_MODEL` (cheap) and escalates to `SMARTEDIT_ESCALATION_MODEL` only when a draft fails validation twice.
+  - A creator's AI draft (which includes its B-roll plan and relevance checks) counts as one AI action, and every call's tokens are recorded. Factory drafts count against the factory's daily AI budget instead.
+  - Daily caps per creator (UTC day): `SMARTEDIT_DAILY_STOCK_CALLS` (default 100) real Pexels/Pixabay requests (cached searches are free), and `SMARTEDIT_DAILY_IMAGES` (default 20) AI images costing at most `SMARTEDIT_DAILY_IMAGE_USD` (default $2; local FLUX costs nothing).
+  - At a cap, that source is skipped until tomorrow (B-roll falls back to the next source or is left out), and an ops alert is raised once a day. Today's usage shows on the Ops screen.
+- **Quality checks** (`app/smartedit/quality.py`) run on every final Smart Edit render (shown on the Render panel) and in Clip Factory QA for Smart Edit variants, where a failure discards the variant:
+  - *black_frames*: no black frame anywhere;
+  - *face_cover*: no inset (picture-in-picture or card) over a tracked face for more than 1 s (full cutaways are allowed);
+  - *subtitle_contrast*: the text colour against the picture just above and below each caption line in the rendered frames, at least 3:1. A solid box or a thick contrasting outline also passes;
+  - *clipping*: no audio samples at full scale.
+- **Editing and versions:**
+  - `PUT /v1/smart-edits/{id}/edl {edl, baseVersion}` saves a new version (409 if someone saved first). `POST /v1/smart-edits/{id}/check` validates without saving.
+  - `GET /v1/smart-edits/{id}/versions` lists versions, and `POST …/versions/{n}/restore` makes an old one current again.
+  - `POST /v1/smart-edits/{id}/retry` re-queues a failed edit. `POST /v1/smart-edits/{id}/redraft` drafts a new version with other settings (word timing and faces are cached).
+  - The **Sound** panel picks a music bed and how far under the voice it sits. The Render panel says how long a render took, or that an unchanged edit was reused.
+  - The screen's **B-roll and visuals** panel lists each overlay with its thumbnail, source and credit. You can switch between cutaway and picture-in-picture, swap in any asset from your library, move or remove an overlay, and see the moments that got no B-roll and why.
+  - The **Smart Edit screen** shows the cuts (nudge either edge by 0.1 s, or remove one), the shots (toggle a punch-in), what was adjusted automatically, preview and final rendering, and the versions (restore any). Edits are checked before they're saved as a new version.
+
 ## Social publishing
 
 Connect accounts under **Settings → Social Accounts**, then open a rendered Short and choose **Review & publish**. YouTube, TikTok, X and Instagram use separate official API adapters, encrypted user OAuth tokens and independent persistent publishing jobs, posted now or at a scheduled time. Start `make worker` in a second terminal using the same environment, database and media directory as `make run`. Platforms default disabled until configured.

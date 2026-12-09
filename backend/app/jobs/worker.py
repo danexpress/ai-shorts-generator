@@ -307,6 +307,11 @@ def main():
     check_startup(database, settings)
     init_alerts(settings, "worker")
     stories = StoryWorker(database, settings)
+    from ..smartedit.service import SmartEditRunner
+
+    # Smart Edit word timing; with demo processing there is no real media to align.
+    demo = settings.processing_mode == "demo"
+    edits = SmartEditRunner(database, settings, aligner=False if demo else None)
     if settings.processing_mode == "demo":
         # The API simulates video processing; only Story Mode voices run here.
         logger.info("PROCESSING_MODE=demo: video processing is simulated by the API")
@@ -341,8 +346,8 @@ def main():
     )
     try:
         while running:
-            # Video jobs first; a story voice runs whenever no video job is waiting.
-            if not ((worker and worker.run_once()) or stories.run_once()):
+            # Video jobs first; then Smart Edit timing, then a story voice.
+            if not ((worker and worker.run_once()) or edits.run_once() or stories.run_once()):
                 time.sleep(1)
     finally:
         database.dispose()

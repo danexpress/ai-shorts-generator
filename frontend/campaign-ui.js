@@ -209,6 +209,18 @@
       h(
         "section",
         { className: "panel pad stack" },
+        h("h2", null, "Smart Edit permissions"),
+        h("p", { className: "small muted" }, "Untick anything the brief bans. Smart Edit won't add it, and a render that contains it is blocked."),
+        checkbox(v, "allow_edits", "Edits: jump cuts, re-ordering and zooms"),
+        checkbox(v, "allow_broll", "B-roll and overlays of any kind"),
+        checkbox(v, "allow_stock", "Stock footage and photos"),
+        checkbox(v, "allow_ai_images", "AI-generated images"),
+        checkbox(v, "allow_music", "Added background music"),
+        checkbox(v, "smart_edit", "Clip Factory: make this campaign's variants with Smart Edit (AI drafts use the daily AI budget)"),
+      ),
+      h(
+        "section",
+        { className: "panel pad stack" },
         h("h2", null, "Caption rules"),
         list(v, "required_text", "Required text", "One phrase per line, exactly as the caption must contain it."),
         list(v, "required_hashtags", "Required hashtags", "One per line, e.g. #brand"),
@@ -279,6 +291,19 @@
       ["Caption must include", [...campaign.required_text, ...campaign.required_hashtags, ...campaign.required_mentions, ...campaign.required_links].join(" · ") || "Nothing"],
       ["Pre-approval", campaign.pre_approval ? "Yes" : "No"],
       ["Posts per clip per account", campaign.repost_limit],
+      [
+        "Smart Edit bans",
+        [
+          [campaign.allow_edits, "edits"],
+          [campaign.allow_broll, "B-roll"],
+          [campaign.allow_stock, "stock"],
+          [campaign.allow_ai_images, "AI images"],
+          [campaign.allow_music, "music"],
+        ]
+          .filter(([allowed]) => allowed === false)
+          .map(([, name]) => name)
+          .join(", ") || "Nothing",
+      ],
     ];
     return h(
       "div",
@@ -296,6 +321,7 @@
       ),
       h("button", { className: "btn ghost", onClick: () => v.navigate("campaigns") }, "All campaigns"),
       errorBox(v),
+      root.ShortsSmartEditUI && h(root.ShortsSmartEditUI.CampaignAssets, { v, campaignId: campaign.id }),
       h(
         "section",
         { className: "panel pad" },

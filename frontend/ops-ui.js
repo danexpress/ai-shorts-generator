@@ -83,6 +83,13 @@
       h("h2", null, "Today's spend"),
       line("AI (mining)", b.ai),
       line("GPU (paid renders)", b.gpu),
+      b.smart_edit &&
+        h(
+          "p",
+          { className: "small" },
+          `Smart Edit today: ${b.smart_edit.stock_calls} of ${b.smart_edit.stock_cap} stock searches, ` +
+            `${b.smart_edit.images} of ${b.smart_edit.images_cap} AI images (${money(b.smart_edit.image_usd)} of ${money(b.smart_edit.image_usd_cap)}).`,
+        ),
       b.renders_paused_until &&
         h(
           "div",

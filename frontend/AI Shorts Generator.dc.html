@@ -19,6 +19,7 @@
 <script src="./schedule-ui.js"></script>
 <script src="./report-ui.js"></script>
 <script src="./ops-ui.js"></script>
+<script src="./smartedit-ui.js"></script>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -44,10 +45,11 @@ const parseAvoid = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 const PLATFORMS = ['youtube', 'tiktok', 'x', 'instagram'];
 // Clipper Mode: campaigns, their brief draft and compliance checks.
 const CAMPAIGNS_EMPTY = () => ({ list: [], loaded: false, loading: false, error: null, busy: false, currentId: null, form: null, brief: '', extraction: null, renders: {}, checks: {}, inputs: {}, exports: {}, posts: [] });
-const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', cpm: null, max_payout_per_clip: null, min_views: null, allowed_platforms: [], required_text: [], required_hashtags: [], required_mentions: [], required_links: [], disclosure_text: '', disclosure_placement: 'none', disclosure_seconds: 3, banned_styles: '', min_seconds: null, max_seconds: null, pre_approval: false, repost_limit: 1, status: 'draft', notes: '', brief: null });
+const CAMPAIGN_FORM = () => ({ name: '', platform: 'content_rewards', url: '', cpm: null, max_payout_per_clip: null, min_views: null, allowed_platforms: [], required_text: [], required_hashtags: [], required_mentions: [], required_links: [], disclosure_text: '', disclosure_placement: 'none', disclosure_seconds: 3, banned_styles: '', min_seconds: null, max_seconds: null, pre_approval: false, repost_limit: 1, allow_broll: true, allow_stock: true, allow_ai_images: true, allow_edits: true, allow_music: true, smart_edit: false, status: 'draft', notes: '', brief: null });
 // Clip Factory: watched folders, sources, mined moments and variants.
 // Review queue: one card per moment; decided cards stay in the list so K can go back.
 const OPS_EMPTY = () => ({ data: null, loading: false, busy: false, error: null, aiCap: '', gpuCap: '' });
+const SMART_EMPTY = () => ({ projectId: null, clipId: null, edit: null, draft: null, versions: [], library: [], subtitleStyles: [], music: [], problems: [], loading: false, busy: false, error: null, form: { draft: 'ai', aggressiveness: 'medium', platform: 'any', splitScreen: true, shotSeconds: '', broll: true } });
 const REPORT_EMPTY = () => ({ data: null, days: 7, loading: false, busy: false, error: null, timerCampaign: '', views: {}, threshold: '' });
 const SCHEDULE_EMPTY = () => ({ data: null, accounts: [], digest: null, loading: false, busy: false, error: null, limits: {}, limitsDirty: false, horizonDays: 3, planResult: null, bundle: null, liveUrls: {}, budgets: {} });
 const REVIEW_EMPTY = () => ({ campaignId: '', items: [], index: 0, loading: false, loaded: false, error: null, busy: false, mode: null, variantIndex: 0, muted: true, shownAt: 0, remaining: 0, reasons: {}, presets: [], stats: null, edit: { hookText: '', captionPreset: '' } });
@@ -91,7 +93,7 @@ class Component extends DCLogic {
     publishing: {loading:false, busy:false, error:null, copy:{}, selected:{}, settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}}, history:[], batch:null, creator:null, creatorError:null},
     social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
     autopost: AUTOPOST_EMPTY(),
-    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(), ops: OPS_EMPTY(),
+    campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(), ops: OPS_EMPTY(), smartEdit: SMART_EMPTY(), campaignAssets: {},
     theme: 'system', dashboardLoading: false, dashboardError: null, clipsError: null,
     transcriptError: null, savingTranscript: false, usageLoading: false, usageError: null, usageEntries: [], usageAi: null,
     np: { tab: 'upload', source: null, probing: false, error: null, code: null, goal: 'educational', instruction: '', avoid: '', busy: false },
@@ -207,7 +209,7 @@ class Component extends DCLogic {
       publishing: {loading:false,busy:false,error:null,copy:{},selected:{},settings:{youtube:{visibility:'private',made_for_kids:false,contains_synthetic_media:false},tiktok:{privacy:'',allow_comment:false,allow_duet:false,allow_stitch:false,brand_content:false,brand_organic:false,is_aigc:false,consent:false},instagram:{share_to_feed:true}},history:[],batch:null,creator:null,creatorError:null},
       social: { accounts: [], platforms: [], loading: false, error: null, busy: false },
       autopost: AUTOPOST_EMPTY(),
-      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(), ops: OPS_EMPTY(),
+      campaigns: CAMPAIGNS_EMPTY(), burnDisclosure: false, campaignCheck: null, factory: FACTORY_EMPTY(), review: REVIEW_EMPTY(), schedule: SCHEDULE_EMPTY(), report: REPORT_EMPTY(), ops: OPS_EMPTY(), smartEdit: SMART_EMPTY(), campaignAssets: {},
       projects: [], projectId: null, project: null, status: null, uploading: false, uploadPct: 0,
       transcript: null, drafts: {}, clipsRes: null, selected: {}, previewId: null,
       renderedClips: [], renderingId: null, result: null, renderError: null, usageEntries: [], usageAi: null, captionFiles: {},
@@ -269,7 +271,7 @@ class Component extends DCLogic {
     finally { this.setState({ dashboardLoading: false }); }
   }
   go(route) {
-    this.stopPolling(); clearTimeout(this.publishTimer); clearTimeout(this.autopostTimer); this.stopStoryPolling();
+    this.stopPolling(); clearTimeout(this.publishTimer); clearTimeout(this.autopostTimer); this.stopStoryPolling(); clearTimeout(this.smartPoller);
     this.setState({ route, previewId: null });
     if (route === 'stories') this.loadStories();
     if (route === 'dashboard' || route === 'projects') this.loadDashboard();
@@ -480,6 +482,129 @@ class Component extends DCLogic {
     return this.opsCall(() => this.api.saveFactoryCaps({ dailyAiUsd: num(aiCap), dailyGpuUsd: num(gpuCap) }));
   }
   resumeRenders() { return this.opsCall(() => this.api.resumeRenders()); }
+  // ---------- Smart Edit: versioned EDL edits of one clip ----------
+  smartState(patch) { this.setState(s => ({ smartEdit: { ...s.smartEdit, ...(typeof patch === 'function' ? patch(s.smartEdit) : patch) } })); }
+  smartLoaded(edit) {
+    this.smartState({ edit, loading: false });
+    clearTimeout(this.smartPoller);
+    const working = edit && (['queued', 'timing'].includes(edit.status) || ['queued', 'rendering'].includes(edit.render.status));
+    if (working && this.state.route === 'smartEdit') this.smartPoller = setTimeout(() => this.refreshSmartEdit(), 2000);
+    if (edit && edit.status === 'ready') { this.loadSmartVersions(edit.id); this.loadSmartLibrary(); if (!this.state.smartEdit.subtitleStyles.length) this.loadSubtitleStyles(); if (!this.state.smartEdit.music.length) this.loadSmartMusic(); }
+  }
+  async openSmartEdit() {
+    const { projectId, previewId } = this.state;
+    if (!projectId || !previewId) return;
+    clearTimeout(this.smartPoller);
+    this.setState({ route: 'smartEdit', smartEdit: { ...SMART_EMPTY(), loading: true, projectId, clipId: previewId } });
+    const epoch = this.sessionRequest;
+    try {
+      const list = await this.api.listSmartEdits(projectId, previewId);
+      if (epoch === this.sessionRequest && !this.disposed) this.smartLoaded(list[0] || null);
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.smartState({ loading: false, error: e.message }); }
+  }
+  async refreshSmartEdit() {
+    const edit = this.state.smartEdit.edit;
+    if (!edit || this.disposed) return;
+    const epoch = this.sessionRequest;
+    try { const fresh = await this.api.getSmartEdit(edit.id); if (epoch === this.sessionRequest && !this.disposed) this.smartLoaded(fresh); }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.smartState({ error: e.message }); }
+  }
+  async loadSubtitleStyles() {
+    try { const subtitleStyles = await this.api.listSubtitleStyles(); if (!this.disposed) this.smartState({ subtitleStyles }); } catch (e) { /* the picker falls back to the current style */ }
+  }
+  async loadSmartMusic() {
+    try { const music = await this.api.listSmartEditMusic(); if (!this.disposed) this.smartState({ music }); } catch (e) { /* no library: the picker stays empty */ }
+  }
+  setMusic(track, underVoiceDb) {
+    this.editSmartDraft(edl => { edl.audio.music = track ? { track, under_voice_db: underVoiceDb || (edl.audio.music && edl.audio.music.under_voice_db) || 18 } : null; });
+  }
+  setSubtitle(key, value) { this.editSmartDraft(edl => { edl.subtitles[key] = value; }); }
+  removeEmphasis(wordId) { this.editSmartDraft(edl => { edl.subtitles.emphasis = edl.subtitles.emphasis.filter(id => id !== wordId); }); }
+  async loadSmartLibrary() {
+    try { const library = await this.api.listSmartEditAssets(); if (!this.disposed) this.smartState({ library }); } catch (e) { /* swapping is optional */ }
+  }
+  removeOverlay(id) { this.editSmartDraft(edl => { edl.overlays = edl.overlays.filter(o => o.id !== id); }); }
+  nudgeOverlay(id, edge, delta) {
+    this.editSmartDraft(edl => { const o = edl.overlays.find(x => x.id === id); if (o) o[edge] = Math.max(0, Math.round((o[edge] + delta) * 1000) / 1000); });
+  }
+  setOverlayStyle(id, style) {
+    this.editSmartDraft(edl => { const o = edl.overlays.find(x => x.id === id); if (o) { o.style = style; o.position = style === 'cutaway' ? 'full' : style === 'pip' ? 'top_right' : 'top'; } });
+  }
+  swapOverlayAsset(id, assetId) {
+    const asset = this.state.smartEdit.library.find(a => a.id === assetId);
+    this.editSmartDraft(edl => { const o = edl.overlays.find(x => x.id === id); if (o && asset) { o.asset_id = assetId; o.motion = asset.media === 'image' && o.style === 'cutaway' ? 'kenburns' : 'none'; } });
+  }
+  // ---------- campaign assets for Smart Edit (logos, product shots, recordings) ----------
+  campaignAssetsState(id, patch) {
+    this.setState(s => { const cur = s.campaignAssets[id] || { items: [], busy: false, error: null, label: '' }; return { campaignAssets: { ...s.campaignAssets, [id]: { ...cur, ...(typeof patch === 'function' ? patch(cur) : patch) } } }; });
+  }
+  async loadCampaignAssets(id) {
+    const epoch = this.sessionRequest;
+    try { const items = await this.api.listSmartEditAssets(undefined, { query: { campaignId: id } }); if (epoch === this.sessionRequest && !this.disposed) this.campaignAssetsState(id, { items, error: null }); }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.campaignAssetsState(id, { error: e.message }); }
+  }
+  async uploadCampaignAsset(id, file) {
+    const cur = this.state.campaignAssets[id] || {};
+    if (!file || cur.busy) return;
+    const epoch = this.sessionRequest;
+    this.campaignAssetsState(id, { busy: true, error: null });
+    try {
+      await this.api.uploadCampaignAsset(id, file, { query: cur.label ? { label: cur.label } : {} });
+      if (epoch === this.sessionRequest) { this.campaignAssetsState(id, { label: '' }); await this.loadCampaignAssets(id); }
+    } catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.campaignAssetsState(id, { error: e.message }); }
+    finally { if (epoch === this.sessionRequest) this.campaignAssetsState(id, { busy: false }); }
+  }
+  async deleteCampaignAsset(id, assetId) {
+    try { await this.api.deleteSmartEditAsset(assetId); await this.loadCampaignAssets(id); }
+    catch (e) { if (!this.handleAuth(e)) this.campaignAssetsState(id, { error: e.message }); }
+  }
+  async loadSmartVersions(id) {
+    try { const versions = await this.api.listSmartEditVersions(id); if (!this.disposed) this.smartState({ versions }); } catch (e) { /* the list is optional */ }
+  }
+  async smartCall(call) {
+    if (this.state.smartEdit.busy) return false;
+    const epoch = this.sessionRequest;
+    this.smartState({ busy: true, error: null, problems: [] });
+    try { const edit = await call(); if (epoch === this.sessionRequest && !this.disposed) this.smartLoaded(edit); return true; }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.smartState({ error: e.message }); return false; }
+    finally { if (epoch === this.sessionRequest) this.smartState({ busy: false }); }
+  }
+  smartBody() {
+    const f = this.state.smartEdit.form;
+    return { draft: f.draft, aggressiveness: f.aggressiveness, platform: f.platform, splitScreen: f.splitScreen, shotSeconds: f.shotSeconds === '' ? null : Number(f.shotSeconds), broll: f.broll };
+  }
+  startSmartEdit() { const s = this.state.smartEdit; return this.smartCall(() => this.api.createSmartEdit(s.projectId, s.clipId, this.smartBody())); }
+  async redraftSmartEdit() { if (await this.smartCall(() => this.api.redraftSmartEdit(this.state.smartEdit.edit.id, this.smartBody()))) this.smartState({ draft: null }); }
+  retrySmartEdit() { return this.smartCall(() => this.api.retrySmartEdit(this.state.smartEdit.edit.id)); }
+  renderSmartEdit(quality) { return this.smartCall(() => this.api.renderSmartEdit(this.state.smartEdit.edit.id, { quality })); }
+  async restoreSmartVersion(version) { if (await this.smartCall(() => this.api.restoreSmartEditVersion(this.state.smartEdit.edit.id, version))) this.smartState({ draft: null }); }
+  editSmartDraft(change) {
+    this.smartState(s => { const edl = JSON.parse(JSON.stringify(s.draft || s.edit.edl)); change(edl); return { draft: edl, problems: [] }; });
+  }
+  nudgeSegment(id, edge, delta) {
+    this.editSmartDraft(edl => { const seg = edl.segments.find(x => x.id === id); if (seg) seg[edge] = Math.max(0, Math.round((seg[edge] + delta) * 1000) / 1000); });
+  }
+  removeSegment(id) {
+    this.editSmartDraft(edl => {
+      edl.segments = edl.segments.filter(x => x.id !== id);
+      edl.shots = edl.shots.filter(x => x.segment !== id);
+      if (edl.meta.montage && (!edl.segments[0] || edl.segments[0].role !== 'hook')) edl.meta.montage = false;
+    });
+  }
+  toggleShotZoom(index) { this.editSmartDraft(edl => { const shot = edl.shots[index]; if (shot) shot.framing.zoom = shot.framing.zoom > 1 ? 1 : 1.15; }); }
+  async saveSmartEdit() {
+    const s = this.state.smartEdit;
+    if (!s.draft || s.busy) return;
+    const epoch = this.sessionRequest;
+    let check;
+    try { check = await this.api.checkSmartEdit(s.edit.id, { edl: s.draft }); }
+    catch (e) { if (epoch === this.sessionRequest && !this.handleAuth(e)) this.smartState({ problems: [e.message] }); return; }
+    if (epoch !== this.sessionRequest) return;
+    if (!check.ok) return this.smartState({ problems: check.errors });
+    if (await this.smartCall(() => this.api.saveSmartEdit(s.edit.id, { edl: s.draft, baseVersion: s.edit.version }))) this.smartState({ draft: null });
+  }
+  discardSmartEdit() { this.smartState({ draft: null, problems: [] }); }
+  backToClip() { clearTimeout(this.smartPoller); this.setState({ route: 'editor' }); }
 
   // ---------- Report: earnings per hour, what gets views, timer, views entry ----------
   reportState(patch) { this.setState(s => ({ report: { ...s.report, ...(typeof patch === 'function' ? patch(s.report) : patch) } })); }
@@ -1753,11 +1878,18 @@ class Component extends DCLogic {
       testSummary: tr.length ? (tr.length - failed) + ' passed · ' + failed + ' failed · ' + tr.length + ' of ' + total + ' run' : total + ' tests against the mock backend and HTTP client. Each test builds its own isolated backend with a fake clock.',
       toast: s.toast,
     };
-    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', factory: 'Clip Factory', review: 'Review', schedule: 'Schedule', report: 'Report', ops: 'Ops', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
+    const labels = { boot: 'Loading', login: 'Sign in', dashboard: 'Dashboard', projects: 'Projects', new: 'New Project', processing: 'Processing', suggestions: 'Best moments', editor: 'Preview Short', result: 'Your Short', transcript: 'Transcript', usage: 'Usage', settings: 'Settings', socialAccounts: 'Social Accounts', autopost: 'Posting queue', campaigns: 'Campaigns', campaign: 'Campaign', campaignEdit: 'Edit campaign', factory: 'Clip Factory', review: 'Review', schedule: 'Schedule', report: 'Report', ops: 'Ops', smartEdit: 'Smart Edit', publish: 'Publish Short', stories: 'Stories', story: 'Story' };
     Object.assign(values, {
       publishing: s.publishing, confirmSocialTranscript: value => this.setState(t=>({publishing:{...t.publishing,transcriptConfirmed:value}})), openPublish: result => this.openPublish(result || s.result), editSocialCopy: (p,f,v) => this.editSocialCopy(p,f,v), saveSocialDraft: p => this.saveSocialDraft(p), editPublishSetting: (p,f,v) => this.editPublishSetting(p,f,v), selectPublishPlatform: (p,v) => this.selectPublishPlatform(p,v), selectPublishAccount: (p,id) => this.selectPublishAccount(p,id), publishAccountId: p => this.publishAccount(p)?.id, generateSocialCopy: p => this.generateSocialCopy(p), publishEverywhere: () => this.publishEverywhere(), retrySocialJob: job => this.retrySocialJob(job), setPublishWhen: patch => this.setPublishWhen(patch), cancelScheduled: batch => this.changeSchedule(batch,'cancel'), reschedulePublish: (batch,value) => this.changeSchedule(batch,'reschedule',value), msToLocalInput: ms => window.ShortsServices.msToLocalInput(ms), refreshPublish: () => this.loadPublish(s.result,true),
       story: this.storyView(),
       publishBack: () => (s.result?.fromAutopost ? this.go('autopost') : s.result?.storyId ? this.openStory(s.result.storyId) : this.go('result')),
+      smartEdit: s.smartEdit, openSmartEdit: () => this.openSmartEdit(), setSmartForm: (key, value) => this.smartState(x => ({ form: { ...x.form, [key]: value } })),
+      startSmartEdit: () => this.startSmartEdit(), redraftSmartEdit: () => this.redraftSmartEdit(), retrySmartEdit: () => this.retrySmartEdit(), renderSmartEdit: quality => this.renderSmartEdit(quality),
+      restoreSmartVersion: version => this.restoreSmartVersion(version), nudgeSegment: (id, edge, delta) => this.nudgeSegment(id, edge, delta), removeSegment: id => this.removeSegment(id),
+      toggleShotZoom: index => this.toggleShotZoom(index), setSubtitle: (key, value) => this.setSubtitle(key, value), setMusic: (track, db) => this.setMusic(track, db), removeEmphasis: id => this.removeEmphasis(id), removeOverlay: id => this.removeOverlay(id), nudgeOverlay: (id, edge, delta) => this.nudgeOverlay(id, edge, delta),
+      setOverlayStyle: (id, style) => this.setOverlayStyle(id, style), swapOverlayAsset: (id, assetId) => this.swapOverlayAsset(id, assetId),
+      campaignAssets: s.campaignAssets, loadCampaignAssets: id => this.loadCampaignAssets(id), uploadCampaignAsset: (id, file) => this.uploadCampaignAsset(id, file),
+      deleteCampaignAsset: (id, assetId) => this.deleteCampaignAsset(id, assetId), setCampaignAssetLabel: (id, label) => this.campaignAssetsState(id, { label }), saveSmartEdit: () => this.saveSmartEdit(), discardSmartEdit: () => this.discardSmartEdit(), backToClip: () => this.backToClip(), mediaUrl: url => this.mediaUrl(url),
       ops: s.ops, loadOps: () => this.loadOps(), setOpsCap: (key, value) => this.opsState({ [key]: value }), saveCaps: () => this.saveCaps(), resumeRenders: () => this.resumeRenders(),
       report: s.report, loadReport: () => this.loadReport(), setReportDays: days => { this.reportState({ days: Number(days) }); setTimeout(() => this.loadReport(), 0); },
       setTimerCampaign: id => this.reportState({ timerCampaign: id }), startTimer: () => this.startTimer(), stopTimer: () => this.stopTimer(),

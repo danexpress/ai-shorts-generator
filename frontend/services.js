@@ -146,6 +146,21 @@
     ['getFactoryOps', 'GET', '/v1/factory/ops'],
     ['saveFactoryCaps', 'PUT', '/v1/factory/ops/caps'],
     ['resumeRenders', 'POST', '/v1/factory/ops/resume-renders'],
+    ['listSmartEdits', 'GET', '/v1/projects/{project_id}/clips/{clip_id}/smart-edits'],
+    ['createSmartEdit', 'POST', '/v1/projects/{project_id}/clips/{clip_id}/smart-edits'],
+    ['getSmartEdit', 'GET', '/v1/smart-edits/{id}'],
+    ['saveSmartEdit', 'PUT', '/v1/smart-edits/{id}/edl'],
+    ['checkSmartEdit', 'POST', '/v1/smart-edits/{id}/check'],
+    ['listSmartEditVersions', 'GET', '/v1/smart-edits/{id}/versions'],
+    ['restoreSmartEditVersion', 'POST', '/v1/smart-edits/{id}/versions/{version}/restore'],
+    ['retrySmartEdit', 'POST', '/v1/smart-edits/{id}/retry'],
+    ['redraftSmartEdit', 'POST', '/v1/smart-edits/{id}/redraft'],
+    ['renderSmartEdit', 'POST', '/v1/smart-edits/{id}/render'],
+    ['listSmartEditAssets', 'GET', '/v1/smart-edit-assets'],
+    ['listSubtitleStyles', 'GET', '/v1/smart-edit-subtitle-styles'],
+    ['listSmartEditMusic', 'GET', '/v1/smart-edit-music'],
+    ['deleteSmartEditAsset', 'DELETE', '/v1/smart-edit-assets/{id}'],
+    ['uploadCampaignAsset', 'POST', '/v1/campaigns/{campaign_id}/assets'],
     ['listCampaigns', 'GET', '/v1/campaigns'],
     ['createCampaign', 'POST', '/v1/campaigns'],
     ['extractCampaignBrief', 'POST', '/v1/campaign-briefs'],
@@ -224,7 +239,7 @@
   ];
   const API_METHODS = ENDPOINTS.map((e) => e[0]);
   // Operations whose body is a file sent as raw bytes rather than JSON.
-  const RAW_UPLOADS = new Set(['uploadMedia', 'uploadStoryImage']);
+  const RAW_UPLOADS = new Set(['uploadMedia', 'uploadStoryImage', 'uploadCampaignAsset']);
 
   /* ---------- pure helpers (shared, tested) ---------- */
 
@@ -1004,6 +1019,7 @@
     api.listCampaigns = () => op(() => { requireUser(); return []; });
     // Clip Factory needs the real backend and local transcription.
     for (const method of ['getFactory', 'addWatchFolder', 'removeWatchFolder', 'scanWatchFolders', 'listMoments', 'approveMoment', 'listVariantQA', 'getReviewQueue', 'decideMoment', 'editVariant', 'listPostingAccounts', 'savePostingLimits', 'planSchedule', 'getSchedule', 'getManualBundle', 'logSlotLive', 'cancelSlot', 'updateSubmission', 'setCampaignBudget', 'getDigest', 'startTimer', 'stopTimer', 'enterViews', 'getReport', 'saveFactoryPreferences', 'getFactoryOps', 'saveFactoryCaps', 'resumeRenders']) api[method] = () => op(() => { requireUser(); throw new ApiError('FACTORY_UNAVAILABLE', 'Clip Factory needs the real backend.', 503); });
+    for (const method of ['listSmartEdits', 'createSmartEdit', 'getSmartEdit', 'saveSmartEdit', 'checkSmartEdit', 'listSmartEditVersions', 'restoreSmartEditVersion', 'retrySmartEdit', 'redraftSmartEdit', 'renderSmartEdit', 'listSmartEditAssets', 'deleteSmartEditAsset', 'uploadCampaignAsset', 'listSubtitleStyles', 'listSmartEditMusic']) api[method] = () => op(() => { requireUser(); throw new ApiError('SMART_EDIT_UNAVAILABLE', 'Smart Edit needs the real backend.', 503); });
     // Story Mode needs the real script writer, voices and FFmpeg: the mock only says so.
     for (const method of API_METHODS.filter(m => /Stor(y|ies)/.test(m))) api[method] = () => op(() => { requireUser(); throw new ApiError('STORY_UNAVAILABLE', null, 503); });
 

@@ -39,13 +39,14 @@ logger = logging.getLogger("app.factory")
 SCAN_EVERY = 60  # seconds between watched-folder scans
 
 
-def run_once(intake, processing, renders, qa, schedule=None, metrics=None) -> bool:
+def run_once(intake, processing, renders, qa, schedule=None, metrics=None, edits=None) -> bool:
     """One pass over every stage; True when anything happened."""
     stats = intake.scan()
     busy = bool(stats["imported"] or stats["started"])
     while processing.run_once():  # transcribe, then mine, every waiting source
         busy = True
     intake.start_waiting()
+    edited = edits.run() if edits else 0  # Smart Edit variants: draft before rendering
     rendered = renders.run()
     checked = qa.run()
     rendered += renders.run()  # variants QA sent back for one automatic re-render
@@ -64,7 +65,7 @@ def run_once(intake, processing, renders, qa, schedule=None, metrics=None) -> bo
             synced,
             pulled,
         )
-    return busy or bool(rendered or checked)
+    return busy or bool(rendered or checked or edited)
 
 
 def stop_time(until: str | None, now: datetime) -> datetime | None:
@@ -167,6 +168,9 @@ def main(argv=None):
         raise SystemExit("Clip Factory needs PROCESSING_MODE=local (real transcription).")
     intake, processing = Intake(database, settings), ProcessingWorker(database, settings)
     renders, qa = RenderPool(database, settings), QARunner(database, settings)
+    from ..smartedit.service import SmartEditRunner
+
+    edits = SmartEditRunner(database, settings)
     schedule = ScheduleService(database, settings, None, None)
     social = SocialSettings()
     http = ProviderHTTP()
@@ -185,7 +189,7 @@ def main(argv=None):
     try:
         run_loop(
             database,
-            (intake, processing, renders, qa, schedule, metrics),
+            (intake, processing, renders, qa, schedule, metrics, edits),
             int(until.timestamp() * 1000) if until else None,
             once=args.once,
             running=lambda: running[0],

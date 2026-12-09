@@ -178,5 +178,9 @@ def approve(
             **plan,
         )
         db.add(variant)
+        if campaign.get("smart_edit"):
+            from ..smartedit.factory import create_for_variant
+
+            create_for_variant(db, variant, now)  # the variant waits in "editing"
         variants.append(variant)
     return variants

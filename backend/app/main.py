@@ -36,12 +36,14 @@ from .routers import (
     media,
     projects,
     renders,
+    smartedit,
     social,
     story,
     transcripts,
     uploads,
     usage,
 )
+from .smartedit.service import SmartEditService
 from .social.accounts import AccountService
 from .social.adapters import publishers
 from .social.autopost import AutopostService
@@ -138,6 +140,7 @@ def create_app(
     )
     app.state.learning = LearningService(database, clock)
     app.state.ops = OpsService(database, settings, clock)
+    app.state.smartedit = SmartEditService(database, settings, clock)
     app.state.metrics = MetricsService(database, app.state.social_accounts, clock)
     app.state.social_autopost = AutopostService(
         database, app.state.social_publishing, app.state.social_copy, clock
@@ -215,6 +218,7 @@ def create_app(
         social.router,
         campaigns.router,
         factory.router,
+        smartedit.router,
         story.router,
     ):
         app.include_router(router)

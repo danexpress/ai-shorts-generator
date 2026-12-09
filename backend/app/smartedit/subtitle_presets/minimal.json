@@ -1,0 +1,18 @@
+{
+  "id": "minimal",
+  "label": "Minimal",
+  "description": "Quiet SemiBold lines that fade in; no colour change while speaking.",
+  "font_file": "Montserrat-SemiBold.ttf",
+  "font_name": "Montserrat SemiBold",
+  "font_size": 92,
+  "text_color": "#FFFFFF",
+  "active_color": "#FFFFFF",
+  "outline_color": "#000000",
+  "outline": 2,
+  "shadow": 3,
+  "shadow_opacity": 0.6,
+  "highlight": "none",
+  "fade_in_ms": 120,
+  "emphasis_color": "#FFE58A",
+  "emphasis_scale": 100
+}

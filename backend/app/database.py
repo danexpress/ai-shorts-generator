@@ -13,6 +13,7 @@ from sqlalchemy.schema import CreateTable
 from .campaigns import db_models as campaign_models  # noqa: F401
 from .db_models import Base, DatabaseState
 from .factory import db_models as factory_models  # noqa: F401
+from .smartedit import db_models as smartedit_models  # noqa: F401
 from .social import db_models as social_models  # noqa: F401
 
 
@@ -76,7 +77,39 @@ class Database:
                 ("stage_progress", "FLOAT"),
             ],
             "transcripts": [("source_digest", "VARCHAR(64)")],
-            "renders": [("framing", "VARCHAR(10)"), ("captions", "JSON"), ("disclosure", "JSON")],
+            "renders": [
+                ("framing", "VARCHAR(10)"),
+                ("captions", "JSON"),
+                ("disclosure", "JSON"),
+                ("edit_id", "VARCHAR(40)"),
+                ("edit_version", "INTEGER"),
+            ],
+            "clip_fingerprints": [("source_ranges", "JSON")],
+            "edits": [
+                ("draft_mode", "VARCHAR(10)"),
+                ("shot_seconds", "FLOAT"),
+                ("split_screen", "BOOLEAN"),
+                ("faces", "JSON"),
+                ("render_status", "VARCHAR(20)"),
+                ("render_quality", "VARCHAR(10)"),
+                ("render_version", "INTEGER"),
+                ("render_error", "TEXT"),
+                ("render_seconds", "FLOAT"),
+                ("render_id", "VARCHAR(40)"),
+                ("preview_name", "VARCHAR(80)"),
+                ("preview_version", "INTEGER"),
+                ("broll", "BOOLEAN"),
+                ("moments", "JSON"),
+                ("preview_created_at", "BIGINT"),
+                ("preview_key", "VARCHAR(64)"),
+                ("final_key", "VARCHAR(64)"),
+                ("render_cached", "BOOLEAN"),
+                ("render_cost_usd", "FLOAT"),
+                ("render_checks", "JSON"),
+                ("variant_id", "VARCHAR(40)"),
+                ("subtitle_style", "VARCHAR(40)"),
+                ("hook_text", "TEXT"),
+            ],
             "users": [
                 ("google_sub", "VARCHAR(255)"),
                 ("avatar_url", "TEXT"),
@@ -95,6 +128,13 @@ class Database:
                 ("budget_remaining_usd", "FLOAT"),
                 ("budget_alert_below_usd", "FLOAT"),
                 ("budget_updated_at", "BIGINT"),
+                # Smart Edit: what the brief allows (allowed unless the brief bans it).
+                ("allow_broll", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("allow_stock", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("allow_ai_images", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("allow_edits", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("allow_music", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("smart_edit", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ],
             "publish_batches": [("scheduled_at", "BIGINT")],
             "publish_jobs": [("scheduled_at", "BIGINT")],

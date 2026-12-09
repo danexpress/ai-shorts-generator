@@ -5,21 +5,23 @@ HOST ?= 127.0.0.1
 PORT ?= 8000
 FRONTEND_PORT ?= 3000
 # Optional backend extras kept installed by `make install` / `make run`: Kokoro (the
-# default Story Mode voice) and FLUX via mflux (AI scene pictures, Apple silicon only).
-# Use EXTRAS= for a smaller install, or add --extra align.
-EXTRAS ?= --extra kokoro --extra images
+# default Story Mode voice), FLUX via mflux (AI scene pictures, Apple silicon only) and
+# Smart Edit (WhisperX word alignment, speaker labels, face tracking).
+# Use EXTRAS= for a smaller install.
+EXTRAS ?= --extra kokoro --extra images --extra smartedit
 BACKEND_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))backend
 FRONTEND_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))frontend
 # backend/.env configures the servers when present. Tests deliberately don't load it.
 ENV_FILE := $(if $(wildcard $(BACKEND_DIR)/.env),--env-file .env)
 
-.PHONY: help install run frontend test test-frontend lint format worker factory
+.PHONY: help install run frontend test test-frontend lint format worker factory smart-edit
 
 help:
 	@echo "make run      Start the backend (auto-reload) and the video processing worker"
 	@echo "make worker   Run the social publishing worker (same environment as backend)"
 	@echo "make factory  Run Clip Factory overnight (intake, mining, renders, QA) until UNTIL=07:00"
 	@echo "make install  Install backend dependencies (EXTRAS=\"--extra kokoro\" by default)"
+	@echo "make smart-edit SOURCE=video.mp4 START=12 END=45  Smart Edit one clip from the command line"
 	@echo "make frontend Serve the frontend at http://localhost:$(FRONTEND_PORT) (run in a second terminal)"
 	@echo "make test     Run backend tests"
 	@echo "make test-frontend Run frontend service and HTTP integration tests"
@@ -33,6 +35,13 @@ help:
 UNTIL ?= 07:00
 factory:
 	cd "$(BACKEND_DIR)" && $(UV) run --locked $(ENV_FILE) python -m app.factory --until "$(UNTIL)"
+
+# Smart Edit one clip from the command line: make smart-edit SOURCE=talk.mp4 START=12 END=45
+# (optional OUT=short.mp4 STYLE=bold-karaoke ARGS="--ai --emoji --aggressiveness high").
+OUT ?= smart-edit.mp4
+STYLE ?= bold-karaoke
+smart-edit:
+	cd "$(BACKEND_DIR)" && $(UV) run --locked $(ENV_FILE) python -m app.smartedit "$(abspath $(SOURCE))" --start "$(START)" --end "$(END)" --out "$(abspath $(OUT))" --style "$(STYLE)" $(ARGS)
 
 # Social publishing worker. (Video processing runs with `make run`.)
 worker:

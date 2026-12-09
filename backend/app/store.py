@@ -461,7 +461,45 @@ class Store:
                     self.release_job(job)
                 p.status = "expired"
                 self.purge_content(p)
+                self.purge_smart_edits(p)  # they hold the transcript's words
         self.db.execute(delete(TokenRecord).where(TokenRecord.expiresAt <= now))
+        self.expire_smart_edit_files(now)
+
+    def expire_smart_edit_files(self, now: int):
+        """Smart Edit previews after the render retention period; cached word timings and
+        face tracks after the analysis period; stock search results after 24 hours."""
+        import time as wall
+
+        from .smartedit.db_models import EditRecord
+
+        root = (self.settings.media_dir / "smartedit-previews").resolve()
+        cutoff = now - self.settings.render_retention_days * 86_400_000
+        for edit in self.db.scalars(
+            select(EditRecord).where(
+                EditRecord.preview_name.is_not(None), EditRecord.preview_created_at <= cutoff
+            )
+        ):
+            path = (root / edit.preview_name).resolve()
+            if path.parent == root:
+                path.unlink(missing_ok=True)
+            edit.preview_name = edit.preview_version = edit.preview_key = None
+        cache = self.settings.media_dir / "smartedit-cache"
+        ages = {
+            "words": self.settings.analysis_retention_days,
+            "faces": self.settings.analysis_retention_days,
+            "search": 1,
+        }
+        for folder, days in ages.items():
+            directory = cache / folder
+            if not directory.is_dir():
+                continue
+            oldest = wall.time() - days * 86_400  # cache files age by the real clock
+            for path in directory.glob("*.json"):
+                try:
+                    if path.stat().st_mtime < oldest:
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    continue
 
     def tick(self):
         self.expire()
@@ -752,8 +790,25 @@ class Store:
             if path.parent == render_root:
                 path.unlink(missing_ok=True)
             self.db.delete(render)
+        self.purge_smart_edits(p)
         p.update(status="deleted", name="Deleted project", sourceExpired=True)
         self.db.execute(delete(UploadRecord).where(UploadRecord.projectId == p.id))
+
+    def purge_smart_edits(self, p: ProjectRecord):
+        """Smart Edits hold transcript words and preview files: remove both."""
+        from .smartedit.db_models import EditRecord, EditVersionRecord
+
+        root = (self.settings.media_dir / "smartedit-previews").resolve()
+        edits = list(self.db.scalars(select(EditRecord).where(EditRecord.project_id == p.id)))
+        for edit in edits:
+            if edit.preview_name:
+                path = (root / edit.preview_name).resolve()
+                if path.parent == root:
+                    path.unlink(missing_ok=True)
+        ids = [e.id for e in edits]
+        if ids:
+            self.db.execute(delete(EditVersionRecord).where(EditVersionRecord.edit_id.in_(ids)))
+            self.db.execute(delete(EditRecord).where(EditRecord.id.in_(ids)))
 
     def purge_source(self, p: ProjectRecord):
         root = (self.settings.media_dir / "sources").resolve()

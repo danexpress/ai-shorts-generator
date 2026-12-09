@@ -1,0 +1,18 @@
+{
+  "id": "outline-pop",
+  "label": "Outline Pop",
+  "description": "Heavy outlined Black type; each line scales in and the spoken word pops in green.",
+  "font_file": "Montserrat-Black.ttf",
+  "font_name": "Montserrat Black",
+  "font_size": 120,
+  "text_color": "#FFFFFF",
+  "active_color": "#39FF6A",
+  "outline_color": "#000000",
+  "outline": 12,
+  "active_scale": 125,
+  "pop_ms": 110,
+  "scale_in_ms": 140,
+  "uppercase": true,
+  "emphasis_color": "#FFE500",
+  "emphasis_scale": 120
+}

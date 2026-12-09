@@ -739,6 +739,107 @@ test('ops: caps and resuming renders go through the API', async t => {
   assert.equal(JSON.stringify(calls), JSON.stringify([['ops'], ['caps', { dailyAiUsd: 2.5, dailyGpuUsd: null }], ['resume']]));
 });
 
+test('smart edit: start, nudge a cut, save a version and render a preview', async t => {
+  const calls = [];
+  const edl = { schema_version: 1, source: { project_id: 'prj_1', duration: 60 }, canvas: { width: 1080, height: 1920, fps: 30 },
+    segments: [{ id: 's1', start: 10, end: 12, role: 'body' }, { id: 's2', start: 13, end: 15, role: 'body' }],
+    shots: [{ segment: 's1', at: 0, framing: { target: 'face', zoom: 1, cx: 0.4, cy: 0.4, ease: 'cut' } }],
+    overlays: [], subtitles: { enabled: true, preset: 'clean-bold' }, audio: { edge_fade_ms: 8 }, meta: { author: 'rules', montage: false } };
+  const edit = (patch = {}) => ({ id: 'sme_1', projectId: 'prj_1', clipId: 'clp_1', status: 'ready', error: null, version: 1, edl, fixes: [], timing: { method: 'whisperx', approximate: false, speakers: ['A'], notes: [] }, people: 1, words: [], cuts: [],
+    render: { status: null, quality: null, version: null, error: null, seconds: null, renderId: null, previewVersion: null, previewUrl: null }, ...patch });
+  const api = {
+    me: async () => session, listProjects: async () => [],
+    listSmartEdits: async (project, clip) => { calls.push(['list', project, clip]); return []; },
+    createSmartEdit: async (project, clip, body) => { calls.push(['create', body.draft, body.aggressiveness]); return edit(); },
+    listSmartEditVersions: async () => [{ version: 1, author: 'rules', model: null, fixes: [], createdAt: 1 }],
+    checkSmartEdit: async (id, body) => { calls.push(['check', body.edl.segments[0].start]); return { ok: true, fixes: [], errors: [], edl: body.edl }; },
+    saveSmartEdit: async (id, body) => { calls.push(['save', body.baseVersion]); return edit({ version: 2, edl: body.edl }); },
+    renderSmartEdit: async (id, body) => { calls.push(['render', body.quality]); return edit({ version: 2, render: { status: 'queued', quality: body.quality, version: 2 } }); },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => { clearTimeout(page.smartPoller); page.componentWillUnmount(); });
+  await page.componentDidMount();
+  page.setState({ projectId: 'prj_1', previewId: 'clp_1' });
+  await page.openSmartEdit();
+  assert.equal(page.state.route, 'smartEdit');
+  assert.equal(page.state.smartEdit.edit, null);  // no edit yet: the start form shows
+  page.smartState(x => ({ form: { ...x.form, draft: 'rules', aggressiveness: 'high' } }));
+  await page.startSmartEdit();
+  page.nudgeSegment('s1', 'start', -0.1);
+  assert.equal(page.state.smartEdit.draft.segments[0].start, 9.9);
+  assert.equal(page.state.smartEdit.edit.edl.segments[0].start, 10);  // the saved version is untouched
+  await page.saveSmartEdit();
+  assert.equal(page.state.smartEdit.draft, null);
+  assert.equal(page.state.smartEdit.edit.version, 2);
+  await page.renderSmartEdit('preview');
+  assert.equal(page.state.smartEdit.edit.render.status, 'queued');
+  assert.equal(JSON.stringify(calls), JSON.stringify([['list', 'prj_1', 'clp_1'], ['create', 'rules', 'high'], ['check', 9.9], ['save', 1], ['render', 'preview']]));
+});
+
+test('smart edit: overlays can be swapped and removed; campaign assets upload with a name', async t => {
+  const calls = [];
+  const edl = { segments: [{ id: 's1', start: 0, end: 5, role: 'body' }], shots: [], subtitles: {}, audio: {}, meta: { author: 'ai' },
+    overlays: [{ id: 'o1', asset_id: 'ast_stock', style: 'cutaway', start: 1, end: 3, position: 'full', transition: 'zoom', motion: 'kenburns' }] };
+  const library = [{ id: 'ast_stock', source: 'pexels', kind: 'stock', media: 'image' }, { id: 'ast_mug', source: 'campaign', kind: 'campaign', media: 'video', label: 'Mug' }];
+  const api = {
+    me: async () => session, listProjects: async () => [],
+    listSmartEditAssets: async (body, opts) => { calls.push(['assets', opts && opts.query ? opts.query.campaignId : null]); return opts && opts.query ? [] : library; },
+    uploadCampaignAsset: async (id, file, opts) => { calls.push(['upload', id, file.name, opts.query.label]); return {}; },
+  };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.smartState({ edit: { id: 'sme_1', status: 'ready', version: 1, edl, assets: [], moments: [], render: {} } });
+  await page.loadSmartLibrary();
+  page.swapOverlayAsset('o1', 'ast_mug');
+  assert.equal(page.state.smartEdit.draft.overlays[0].asset_id, 'ast_mug');
+  assert.equal(page.state.smartEdit.draft.overlays[0].motion, 'none');  // a video doesn't get Ken Burns
+  page.setOverlayStyle('o1', 'pip');
+  assert.equal(page.state.smartEdit.draft.overlays[0].position, 'top_right');
+  page.removeOverlay('o1');
+  assert.equal(page.state.smartEdit.draft.overlays.length, 0);
+  page.campaignAssetsState('cmp_1', { label: 'Acme Mug' });
+  await page.uploadCampaignAsset('cmp_1', { name: 'mug.png', type: 'image/png' });
+  assert.equal(page.state.campaignAssets.cmp_1.label, '');
+  assert.equal(JSON.stringify(calls), JSON.stringify([['assets', null], ['upload', 'cmp_1', 'mug.png', 'Acme Mug'], ['assets', 'cmp_1']]));
+});
+
+test('smart edit: subtitle style, placement, emoji and emphasis edit the draft', async t => {
+  const edl = { segments: [{ id: 's1', start: 0, end: 5 }], shots: [], overlays: [], audio: {}, meta: { author: 'ai' },
+    subtitles: { enabled: true, preset: 'clean-bold', words_per_line: 3, placement: 'auto', emoji_enabled: false, emoji: { w2: '🔥' }, emphasis: ['w2', 'w5'] } };
+  const api = { me: async () => session, listProjects: async () => [], listSubtitleStyles: async () => [{ id: 'clean-bold', label: 'Clean Bold' }, { id: 'boxed', label: 'Boxed' }] };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.smartState({ edit: { id: 'sme_1', status: 'ready', version: 1, edl, words: [], assets: [], moments: [], render: {} } });
+  await page.loadSubtitleStyles();
+  assert.equal(JSON.stringify(page.state.smartEdit.subtitleStyles.map(x => x.id)), JSON.stringify(['clean-bold', 'boxed']));
+  page.setSubtitle('preset', 'boxed');
+  page.setSubtitle('words_per_line', 1);
+  page.setSubtitle('emoji_enabled', true);
+  page.removeEmphasis('w5');
+  const sub = page.state.smartEdit.draft.subtitles;
+  assert.equal(JSON.stringify([sub.preset, sub.words_per_line, sub.emoji_enabled, sub.emphasis]), JSON.stringify(['boxed', 1, true, ['w2']]));
+  assert.equal(page.state.smartEdit.edit.edl.subtitles.preset, 'clean-bold');  // saved version untouched until saved
+});
+
+test('smart edit: a music bed can be added, set under the voice and removed', async t => {
+  const edl = { segments: [], shots: [], overlays: [], subtitles: {}, audio: { edge_fade_ms: 8, music: null }, meta: {} };
+  const api = { me: async () => session, listProjects: async () => [], listSmartEditMusic: async () => [{ id: 'calm.mp3', label: 'calm' }] };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.smartState({ edit: { id: 'sme_1', status: 'ready', version: 1, edl, words: [], assets: [], moments: [], render: {} } });
+  await page.loadSmartMusic();
+  assert.equal(page.state.smartEdit.music.length, 1);
+  page.setMusic('calm.mp3');
+  assert.equal(JSON.stringify(page.state.smartEdit.draft.audio.music), JSON.stringify({ track: 'calm.mp3', under_voice_db: 18 }));
+  page.setMusic('calm.mp3', 24);
+  assert.equal(page.state.smartEdit.draft.audio.music.under_voice_db, 24);
+  page.setMusic(null);
+  assert.equal(page.state.smartEdit.draft.audio.music, null);
+});
+
 test('report: timer, threshold and typed-in views go through the API', async t => {
   const calls = [];
   const report = { days: 7, campaigns: [{ campaign_id: 'cmp_1', campaign_name: 'Acme', hours: 2, posts: 1, views: 3000, estimated_usd: 6, paid_usd: null, earnings_per_hour: 3, earnings_basis: 'estimated', submission_approval_rate: null, review_approval_rate: 1, deprioritised: false }],

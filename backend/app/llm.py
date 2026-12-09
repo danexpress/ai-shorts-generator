@@ -100,9 +100,10 @@ class ClaudeModel:
             self._client = anthropic.Anthropic(max_retries=3)
         return self._client
 
-    def complete(self, system: str, cached: str, variable: str, schema: dict) -> dict:
+    def complete(self, system: str, cached: str, variable: str, schema: dict, images=None) -> dict:
         """One structured-output request. `cached` (a transcript, a story) is a stable,
-        cacheable prefix; `variable` (guidance, retry feedback) follows it."""
+        cacheable prefix; `variable` (guidance, retry feedback) follows it. `images` are
+        (media type, base64 data) pairs placed between the two (vision requests)."""
         import anthropic
 
         options = {}
@@ -123,6 +124,13 @@ class ClaudeModel:
                                 "text": cached,
                                 "cache_control": {"type": "ephemeral"},
                             },
+                            *[
+                                {
+                                    "type": "image",
+                                    "source": {"type": "base64", "media_type": kind, "data": data},
+                                }
+                                for kind, data in images or []
+                            ],
                             {"type": "text", "text": variable},
                         ],
                     }

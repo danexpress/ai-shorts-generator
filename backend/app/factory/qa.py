@@ -48,6 +48,25 @@ LEASE_MS = 15 * 60_000
 RENDER_SIZES = {1080: (1080, 1920), 720: (720, 1280)}
 
 
+def smart_inputs(db, render):
+    """(EDL, faces, overlay sizes, caption snapshot) of the Smart Edit a render came from."""
+    from ..smartedit.db_models import EditAssetRecord, EditRecord
+    from ..smartedit.edl import EDL
+    from ..smartedit.service import version_record
+
+    edit = db.get(EditRecord, render.editId)
+    record = version_record(db, edit, render.editVersion) if edit else None
+    if record is None:
+        return None
+    edl = EDL.model_validate(record.edl)
+    ids = [o.asset_id for o in edl.overlays]
+    sizes = {
+        a.id: (a.width or 16, a.height or 9)
+        for a in db.scalars(select(EditAssetRecord).where(EditAssetRecord.id.in_(ids)))
+    }
+    return edl, edit.faces, sizes, render.captions
+
+
 def check(name, status, detail, fix=None) -> dict:
     return {"check": name, "status": status, "detail": detail, "fix": fix}
 
@@ -289,9 +308,11 @@ class QARunner:
             results = [self.brief(view, render, variant), self.duplicate(db, render, campaign)]
             disclosure = render.disclosure
             preset, has_captions = (render.captions or {}).get("preset"), bool(render.captions)
+            smart = smart_inputs(db, render) if render.editId else None
         needs_disclosure = bool(view) and view["disclosure_placement"] in ("on_screen", "both")
         results.append(self.disclosure_ocr(path, disclosure, view, needs_disclosure, ffmpeg))
-        problems = legibility(preset, has_captions, True, bool(disclosure))
+        # Smart Edit styles are checked against the real frames (subtitle_contrast below).
+        problems = [] if smart else legibility(preset, has_captions, True, bool(disclosure))
         results.append(
             check("legibility", "fail", " ".join(problems), "rerender")
             if problems
@@ -302,7 +323,11 @@ class QARunner:
             )
         )
         results.append(self.loudness(path, ffmpeg))
-        results.append(self.black_silence(path, ffmpeg, variant.end - variant.start))
+        results.append(self.black_silence(path, ffmpeg, render.durationSec))
+        if smart:
+            from ..smartedit.quality import run_all
+
+            results += run_all(path, ffmpeg, *smart)
         self.finish(variant_id, results)
 
     def brief(self, view, render, variant) -> dict:
