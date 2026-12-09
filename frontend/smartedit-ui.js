@@ -149,6 +149,7 @@
     ["product_card", "Product card"],
     ["stat", "Stat callout"],
   ];
+  const CHECKS = { black_frames: "Black frames", face_cover: "Faces covered", subtitle_contrast: "Subtitle contrast", clipping: "Audio clipping" };
   const SOURCES = { campaign: "Campaign asset", pexels: "Pexels", pixabay: "Pixabay", flux: "AI (FLUX)", hf: "AI (Hugging Face)", card: "Card" };
 
   function Overlays({ v, edl, edit }) {
@@ -373,6 +374,19 @@
         ),
       r.status === "failed" && h("div", { className: "error-box", role: "alert" }, r.error || "The render failed."),
       r.status === "done" && r.quality === "final" && r.renderId && h("p", { role: "status" }, `Final render of version ${r.version} saved with your renders (${secs(r.seconds)} to render).`),
+      r.checks && r.checks.length > 0 &&
+        h(
+          "div",
+          { className: "stack small" },
+          h("strong", null, "Quality checks of the final render"),
+          h(
+            "ul",
+            null,
+            r.checks.map((c) =>
+              h("li", { key: c.check }, h("span", { className: "badge" }, c.status === "pass" ? "Pass" : "Fail"), ` ${CHECKS[c.check] || c.check}: ${c.detail}`),
+            ),
+          ),
+        ),
       r.previewUrl && h("video", { key: r.previewUrl, src: v.mediaUrl(r.previewUrl), controls: true, playsInline: true, style: { maxHeight: "60vh", background: "#000" }, "aria-label": `Preview of version ${r.previewVersion}` }),
     );
   }

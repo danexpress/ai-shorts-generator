@@ -217,6 +217,7 @@ class CampaignAssets:
 
 class Pexels:
     name = "pexels"
+    meter = None  # called before each real API request (daily cap); may raise
     LICENCE = "Pexels License (free to use, modification allowed, no attribution required)"
     LICENCE_URL = "https://www.pexels.com/license/"
 
@@ -240,6 +241,8 @@ class Pexels:
                 else "https://api.pexels.com/v1/search"
             )
             params = {"query": query, "orientation": "portrait", "per_page": PER_SOURCE * 2}
+            if self.meter:
+                self.meter()
             data = get_json(self.client, self.limit, url, params=params, headers=self.headers)
             if self.cache:
                 self.cache.put(key, data)
@@ -286,6 +289,7 @@ class Pexels:
 
 class Pixabay:
     name = "pixabay"
+    meter = None
     LICENCE = "Pixabay Content License (free for commercial use, no attribution required)"
     LICENCE_URL = "https://pixabay.com/service/license-summary/"
 
@@ -313,6 +317,8 @@ class Pixabay:
             else:
                 url = "https://pixabay.com/api/"
                 params |= {"image_type": "photo", "orientation": "vertical"}
+            if self.meter:
+                self.meter()
             data = get_json(self.client, self.limit, url, params=params)
             if self.cache:
                 self.cache.put(key, data)

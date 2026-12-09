@@ -478,7 +478,16 @@ A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make fa
 
 ## Smart Edit
 
-Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phases 1–5 of 6 are built: word timing, speaker labels, cut candidates and the EDL core; multi-shot edits, the renderer and the Smart Edit screen; B-roll and product visuals; animated subtitles; and the full renderer with the Clip Factory stage. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
+Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. All 6 phases are built: word timing, speaker labels, cut candidates and the EDL core; multi-shot edits, the renderer and the Smart Edit screen; B-roll and product visuals; animated subtitles; the full renderer with the Clip Factory stage; and cost and quality guards.
+
+**Try it on any video** (no database or web app needed):
+
+```bash
+make smart-edit SOURCE=~/Movies/podcast.mp4 START=12 END=45            # -> smart-edit.mp4 (1080x1920)
+make smart-edit SOURCE=talk.mp4 START=0 END=30 OUT=short.mp4 STYLE=two-tone ARGS="--ai --emoji --aggressiveness high"
+```
+
+It transcribes the range, aligns words, labels speakers, tracks faces, drafts the edit (rules, or `--ai`), plans shots, renders with animated subtitles at −14 LUFS, and prints a JSON summary with the quality checks. It exits with status 2 if a check fails. B-roll needs the app. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
 
 - **Start one:** `POST /v1/projects/{id}/clips/{clipId}/smart-edits {draft: ai|rules, aggressiveness: off|light|medium|high, platform: any|shorts|tiktok|reels, splitScreen, shotSeconds}` (`GET` on the same path lists the clip's edits). The processing worker then:
   1. re-aligns only that clip's words with WhisperX (`SMARTEDIT_ALIGN=whisperx`, the default) and records each word's confidence. Without WhisperX the transcript's timing is used and marked approximate;
@@ -566,6 +575,16 @@ Automatic multi-shot edits of a clip, described by a versioned **edit decision l
   - A project's Smart Edits (they hold the transcript's words) are deleted with its analysis after `analysis_retention_days` (30).
   - The cached word timings and face tracks go after the same 30 days, and cached stock searches after 24 hours.
 - **Golden render test:** `tests/test_smartedit_render.py` renders a fixed EDL (cuts, a punch-in, an inset overlay, karaoke subtitles) and compares perceptual hashes of frames at fixed times with `tests/fixtures/golden_smartedit.json` (within 8 of 64 bits, so encoder noise passes but a moved crop or caption doesn't). After an intended change to the output, rerun it with `UPDATE_GOLDEN=1`.
+- **Cost guards:**
+  - Drafting uses `SMARTEDIT_MODEL` (cheap) and escalates to `SMARTEDIT_ESCALATION_MODEL` only when a draft fails validation twice.
+  - A creator's AI draft (which includes its B-roll plan and relevance checks) counts as one AI action, and every call's tokens are recorded. Factory drafts count against the factory's daily AI budget instead.
+  - Daily caps per creator (UTC day): `SMARTEDIT_DAILY_STOCK_CALLS` (default 100) real Pexels/Pixabay requests (cached searches are free), and `SMARTEDIT_DAILY_IMAGES` (default 20) AI images costing at most `SMARTEDIT_DAILY_IMAGE_USD` (default $2; local FLUX costs nothing).
+  - At a cap, that source is skipped until tomorrow (B-roll falls back to the next source or is left out), and an ops alert is raised once a day. Today's usage shows on the Ops screen.
+- **Quality checks** (`app/smartedit/quality.py`) run on every final Smart Edit render (shown on the Render panel) and in Clip Factory QA for Smart Edit variants, where a failure discards the variant:
+  - *black_frames*: no black frame anywhere;
+  - *face_cover*: no inset (picture-in-picture or card) over a tracked face for more than 1 s (full cutaways are allowed);
+  - *subtitle_contrast*: the text colour against the picture just above and below each caption line in the rendered frames, at least 3:1. A solid box or a thick contrasting outline also passes;
+  - *clipping*: no audio samples at full scale.
 - **Editing and versions:**
   - `PUT /v1/smart-edits/{id}/edl {edl, baseVersion}` saves a new version (409 if someone saved first). `POST /v1/smart-edits/{id}/check` validates without saving.
   - `GET /v1/smart-edits/{id}/versions` lists versions, and `POST …/versions/{n}/restore` makes an old one current again.

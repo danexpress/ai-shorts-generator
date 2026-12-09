@@ -57,6 +57,7 @@ class EditRecord(Base):
     final_key: Mapped[str | None] = mapped_column(String(64))
     render_cached: Mapped[bool | None] = mapped_column(Boolean)  # the last render was reused
     render_cost_usd: Mapped[float | None] = mapped_column(Float)
+    render_checks: Mapped[list | None] = mapped_column(JSON)  # quality checks of the final render
     # Clip Factory: the variant this edit makes, its subtitle style and hook line.
     variant_id: Mapped[str | None] = mapped_column(String(40), index=True)
     subtitle_style: Mapped[str | None] = mapped_column(String(40))
@@ -124,4 +125,16 @@ class EditAssetRecord(Base):
     licence: Mapped[str] = mapped_column(String(200))
     licence_url: Mapped[str | None] = mapped_column(Text)
     attribution: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class EditUsageRecord(Base):
+    """One stock API request or one AI image, for the daily caps (UTC day)."""
+
+    __tablename__ = "edit_usage"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # stock | image
+    cost_usd: Mapped[float] = mapped_column(Float)
     created_at: Mapped[int] = mapped_column(BigInteger)

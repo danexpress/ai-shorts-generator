@@ -18,9 +18,11 @@ logger = logging.getLogger(__name__)
 RATE = 16_000
 WINDOW = 1.6  # seconds of speech per embedding
 MIN_WINDOW = 0.6  # shorter windows inherit a neighbour's label
-DISTANCE = 0.6  # cosine distance: below this, two windows are the same voice
+DISTANCE = 0.7  # cosine distance: below this, two windows are the same voice
 MAX_SPEAKERS = 4
 WORD_GAP = 0.4  # a pause this long ends a window
+SENTENCE_END = (".", "?", "!")  # a window also ends with a sentence (turns change there)
+SINGLETON_MERGE = 0.5  # a one-window "speaker" this close to another cluster joins it
 
 
 class Embedder(Protocol):
@@ -66,7 +68,11 @@ def speech_windows(words: list[dict]) -> list[tuple[float, float, list[int]]]:
     for i, word in enumerate(words):
         if current:
             first, last = words[current[0]], words[current[-1]]
-            if word["start"] - last["end"] >= WORD_GAP or word["end"] - first["start"] > WINDOW:
+            if (
+                word["start"] - last["end"] >= WORD_GAP
+                or word["end"] - first["start"] > WINDOW
+                or last["text"].rstrip("\"')”’").endswith(SENTENCE_END)
+            ):
                 windows.append(current)
                 current = []
         current.append(i)
@@ -97,10 +103,21 @@ def cluster(embeddings, distance: float = DISTANCE, max_speakers: int = MAX_SPEA
         labels = AgglomerativeClustering(
             n_clusters=max_speakers, metric="cosine", linkage="average"
         ).fit_predict(vectors)
+    labels = [int(x) for x in labels]
+    # A "speaker" heard in one window only is usually a window that straddles two
+    # voices: fold it into the closest cluster when it is clearly near one.
+    distances = 1 - vectors @ vectors.T
+    for index, label in enumerate(labels):
+        if labels.count(label) != 1 or len(set(labels)) < 2:
+            continue
+        others = [j for j in range(n) if labels[j] != label]
+        nearest = min(others, key=lambda j: distances[index, j])
+        if distances[index, nearest] < SINGLETON_MERGE:
+            labels[index] = labels[nearest]
     order = {}
     for label in labels:
-        order.setdefault(int(label), len(order))
-    return [order[int(label)] for label in labels]
+        order.setdefault(label, len(order))
+    return [order[label] for label in labels]
 
 
 def label(index: int) -> str:

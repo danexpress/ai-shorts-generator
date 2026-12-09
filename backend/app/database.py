@@ -105,6 +105,7 @@ class Database:
                 ("final_key", "VARCHAR(64)"),
                 ("render_cached", "BOOLEAN"),
                 ("render_cost_usd", "FLOAT"),
+                ("render_checks", "JSON"),
                 ("variant_id", "VARCHAR(40)"),
                 ("subtitle_style", "VARCHAR(40)"),
                 ("hook_text", "TEXT"),

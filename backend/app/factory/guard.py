@@ -142,4 +142,7 @@ def status(db, settings, user_id, now) -> dict:
         used = round(spent(db, user_id, now, which), 4)
         result[which] = {"spent_usd": used, "cap_usd": limits[which], "open": used >= limits[which]}
     result["renders_paused_until"] = renders_paused(db, now)
+    from ..smartedit import budget as smartedit_budget
+
+    result["smart_edit"] = smartedit_budget.status(db, settings, user_id, now)
     return result

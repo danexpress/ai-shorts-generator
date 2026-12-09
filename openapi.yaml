@@ -11147,6 +11147,12 @@ components:
         cached:
           type: boolean
           title: Cached
+        checks:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Checks
         renderId:
           title: Renderid
           type: string
@@ -11168,6 +11174,7 @@ components:
       - seconds
       - costUsd
       - cached
+      - checks
       - renderId
       - previewVersion
       - previewUrl

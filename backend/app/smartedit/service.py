@@ -120,6 +120,7 @@ class SmartEditRenderView(BaseModel):
     seconds: float | None  # time the last render took (not counting cache hits)
     costUsd: float | None
     cached: bool  # the last render reused an identical earlier one
+    checks: list[dict]  # quality checks of the latest final render
     renderId: str | None
     previewVersion: int | None
     previewUrl: str | None
@@ -303,6 +304,7 @@ def view(db, edit: EditRecord, settings=None, now_s: float | None = None) -> dic
             "seconds": edit.render_seconds,
             "costUsd": edit.render_cost_usd,
             "cached": bool(edit.render_cached),
+            "checks": edit.render_checks or [],
             "renderId": edit.render_id,
             "previewVersion": edit.preview_version,
             "previewUrl": preview_url,
@@ -1164,6 +1166,16 @@ class SmartEditRunner:
         render_id = "rnd_" + uuid.uuid4().hex
         destination = (self.settings.media_dir / "renders").resolve() / (render_id + ".mp4")
         seconds, snapshot = job.render(self.settings, destination)
+        from .quality import run_all
+
+        checks = run_all(
+            destination,
+            ffmpeg_path(self.settings.ffmpeg_binary),
+            job.edl,
+            job.faces,
+            job.sizes,
+            snapshot,
+        )
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)
             project = db.get(ProjectRecord, edit.project_id) if edit else None
@@ -1175,6 +1187,7 @@ class SmartEditRunner:
             )
             project.renderCount += 1
             edit.render_id, edit.final_key = render_id, job.key
+            edit.render_checks = checks
             self.done(edit, seconds)
 
     def done(self, edit: EditRecord, seconds: float, cached: bool = False) -> None:

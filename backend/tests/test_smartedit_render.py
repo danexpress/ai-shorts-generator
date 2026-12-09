@@ -217,6 +217,14 @@ def test_factory_variants_can_be_made_with_smart_edit(
     assert fingerprints[smart[0]["render_id"]]["source_ranges"]
     QARunner(database, settings, clock, ocr=lambda *a: None).run()
     checked = [v for v in rows(database, VariantRecord) if v["moment_id"] == moment["id"]]
+    from app.factory.db_models import QAResultRecord
+
+    ran = {
+        r["check"]
+        for r in rows(database, QAResultRecord)
+        if r["variant_id"] in {v["id"] for v in checked}
+    }
+    assert {"black_frames", "face_cover", "subtitle_contrast", "clipping"} <= ran
     statuses = [v["qa_status"] for v in checked]
     assert statuses and set(statuses) <= {"passed", "discarded"}, statuses
     loud = [r for v in checked for r in (v["qa_reasons"] or []) if r.get("check") == "loudness"]

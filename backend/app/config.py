@@ -339,6 +339,17 @@ class Settings:
     smartedit_relevance_min: float = field(
         default_factory=lambda: float(os.environ.get("SMARTEDIT_RELEVANCE_MIN", "6"))
     )
+    # Smart Edit daily caps per creator (UTC day): stock API requests, AI B-roll images,
+    # and what those images may cost (local FLUX is free).
+    smartedit_daily_stock_calls: int = field(
+        default_factory=lambda: int(os.environ.get("SMARTEDIT_DAILY_STOCK_CALLS", "100"))
+    )
+    smartedit_daily_images: int = field(
+        default_factory=lambda: int(os.environ.get("SMARTEDIT_DAILY_IMAGES", "20"))
+    )
+    smartedit_daily_image_usd: float = field(
+        default_factory=lambda: float(os.environ.get("SMARTEDIT_DAILY_IMAGE_USD", "2"))
+    )
     # How often the API deletes expired sources, renders and analyses (0 turns it off).
     retention_interval_seconds: float = field(
         default_factory=lambda: float(os.environ.get("RETENTION_INTERVAL_SECONDS", "300"))

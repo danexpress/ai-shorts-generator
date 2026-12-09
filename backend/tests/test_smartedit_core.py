@@ -362,7 +362,7 @@ class PitchEmbedder:
             spectrum = np.abs(np.fft.rfft(clip))
             low = spectrum[: len(spectrum) * 400 // 8000].sum()
             high = spectrum[len(spectrum) * 400 // 8000 :].sum()
-            out.append([low, high])
+            out.append([low**2, high**2])  # squared: two clearly separate voices
         return np.array(out)
 
 

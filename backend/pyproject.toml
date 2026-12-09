@@ -75,6 +75,7 @@ line-length = 100
 "tests/test_factory_learning.py" = ["F811"]
 "tests/test_factory_ops.py" = ["F811"]
 "tests/test_smartedit_render.py" = ["F811"]
+"tests/test_smartedit_guards.py" = ["F811"]
 
 [tool.uv.sources]
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }

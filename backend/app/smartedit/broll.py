@@ -242,6 +242,8 @@ class Chooser:
                 except SourceUnavailable:
                     pass
         self.stock = stock if rules.allow_stock else []
+        for source in self.stock:  # every real request counts against the daily cap
+            source.meter = lambda: self.allow("stock")
         self._ai, self._ai_tried = ai, ai is not None
         self.cost = 0.0
 
@@ -256,6 +258,16 @@ class Chooser:
                 logger.info("AI B-roll unavailable: %s", exc)
                 self._ai = None
         return self._ai
+
+    def allow(self, kind: str, cost: float = 0.0) -> None:
+        """Count one stock request or AI image against today's caps (SourceUnavailable when
+        a cap is reached: the chooser moves on)."""
+        from .budget import take
+
+        with self.database.transaction() as db:
+            refused = take(db, self.settings, self.user_id, self.now, kind, cost)
+        if refused:
+            raise SourceUnavailable(refused)
 
     def labels(self) -> list[str]:
         return [a["label"] for a in self.campaign.assets if a["label"]]
@@ -374,6 +386,8 @@ class Chooser:
         if generator is not None:
             folder = temp_folder()
             try:
+                provider = getattr(generator, "provider", None)
+                self.allow("image", getattr(provider, "cost_per_image", 0.0) or 0.0)
                 candidate = generator.generate(moment, Path(folder.name))
                 self.cost += candidate.extra.get("cost") or 0.0
                 if self.try_source(generator.source, [candidate], moment, log) is not None:
