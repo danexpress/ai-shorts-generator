@@ -302,7 +302,7 @@ class QARunner:
             )
         )
         results.append(self.loudness(path, ffmpeg))
-        results.append(self.black_silence(path, ffmpeg, variant.end - variant.start))
+        results.append(self.black_silence(path, ffmpeg, render.durationSec))
         self.finish(variant_id, results)
 
     def brief(self, view, render, variant) -> dict:

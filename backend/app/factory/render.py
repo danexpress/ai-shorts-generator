@@ -135,6 +135,12 @@ class RenderPool:
             return source, clip, ass, captions, disclosure, project.userId
 
     def render_one(self, variant_id) -> None:
+        from ..smartedit.factory import edit_for_variant
+
+        with self.database.transaction() as db:
+            smart = edit_for_variant(db, variant_id) is not None
+        if smart:
+            return self.render_smart(variant_id)
         try:
             source, clip, ass, captions, disclosure, user_id = self.prepare(variant_id)
         except ApiError as exc:
@@ -191,6 +197,50 @@ class RenderPool:
             variant.lease_owner = variant.lease_until = None
             variant.updated_at = now
             record_cost(db, user_id, "render", result.kind, result.cost_usd, now, variant_id)
+        return None
+
+    def render_smart(self, variant_id) -> None:
+        """A Smart Edit variant: render its EDL (final 1080x1920) on this machine."""
+        from ..smartedit.compile import FINAL
+        from ..smartedit.factory import edit_for_variant
+        from ..smartedit.service import render_inputs
+
+        try:
+            with self.database.transaction() as db:
+                variant = db.get(VariantRecord, variant_id)
+                edit = edit_for_variant(db, variant_id)
+                job = render_inputs(db, self.settings, self.campaigns, edit, edit.version, FINAL)
+                number, version = variant.number, edit.version
+        except ApiError as exc:
+            return self.fail(variant_id, exc.message, final=True)
+        render_id = "rnd_" + uuid.uuid4().hex
+        root = (self.settings.media_dir / "renders").resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        destination = root / (render_id + ".mp4")
+        try:
+            seconds, snapshot = job.render(self.settings, destination)
+        except (RenderFailed, RendererUnavailable, OSError) as exc:
+            destination.unlink(missing_ok=True)
+            logger.warning("Smart Edit variant %s failed to render: %s", variant_id, exc)
+            self.backend_failed(str(exc) or type(exc).__name__)
+            return self.fail(variant_id, str(exc) or "The render failed.")
+        with self.failures_lock:
+            self.failures = 0
+        now = self.now()
+        with self.database.transaction() as db:
+            variant = db.get(VariantRecord, variant_id)
+            project = db.get(ProjectRecord, variant.project_id) if variant else None
+            if variant is None or project is None or variant.lease_owner != self.owner:
+                destination.unlink(missing_ok=True)
+                return None
+            job.record(db, self.settings, project, render_id, destination, snapshot, version, now,
+                       suffix=f"-v{number}-smart")  # fmt: skip
+            project.renderCount += 1
+            variant.status, variant.render_id = "rendered", render_id
+            variant.backend, variant.render_seconds = "local", round(seconds, 2)
+            variant.cost_usd, variant.error = 0.0, None
+            variant.lease_owner = variant.lease_until = None
+            variant.updated_at = now
         return None
 
     def backend_failed(self, message) -> None:

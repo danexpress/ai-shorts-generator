@@ -118,8 +118,10 @@ def build(
     faces: dict | None = None,
     sizes: dict[str, tuple[int, int]] | None = None,
     disclosure: dict | None = None,
+    hook: dict | None = None,
 ) -> tuple[str | None, dict | None, list[str]]:
-    """(ASS document or None, caption snapshot, layout notes) for this edit."""
+    """(ASS document or None, caption snapshot, layout notes) for this edit. `hook` is an
+    on-screen hook line {text, end} (the Clip Factory's per-variant hook)."""
     style = get_style(edl.subtitles.preset)
     platform = edl.meta.platform
     events, notes, placed = [], [], []
@@ -163,7 +165,7 @@ def build(
             events.append(
                 f"Dialogue: 0,{ass_time(begin)},{ass_time(finish)},Sub,,0,0,0,,{{{base}{entrance}}}{rendered}"
             )
-    if not events and not disclosure:
+    if not events and not disclosure and not hook:
         return None, None, notes
     document = "\n".join(
         [
@@ -192,6 +194,10 @@ def build(
         from ..captions.formats import with_disclosure
 
         document = with_disclosure(document, disclosure["text"], disclosure["end"])
+    if hook and hook.get("text"):
+        from ..captions.formats import with_hook
+
+        document = with_hook(document, hook["text"], hook["end"])
     snapshot = (
         {"preset": style.id, "clipStart": 0.0, "chunks": chunks, "placement": placed}
         if chunks

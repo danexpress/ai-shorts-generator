@@ -316,6 +316,39 @@
     );
   }
 
+  function Audio({ v, edl }) {
+    const busy = v.smartEdit.busy;
+    const music = edl.audio.music;
+    const tracks = v.smartEdit.music;
+    return h(
+      "section",
+      { className: "panel pad stack" },
+      h("h2", null, "Sound"),
+      h("p", { className: "small muted" }, "Every render is levelled to −14 LUFS, with a short fade at each cut so nothing pops."),
+      !tracks.length && !music
+        ? h("p", { className: "small muted" }, "No music yet: add royalty-free or your own tracks to the music library folder (STORY_MUSIC_DIR) to use one here.")
+        : h(
+            "div",
+            { className: "row wrap", style: { gap: "12px" } },
+            h(Select, {
+              label: "Music bed",
+              value: music ? music.track : "",
+              options: [["", "No music"], ...tracks.map((t) => [t.id, t.label])],
+              onChange: (x) => v.setMusic(x || null),
+              disabled: busy,
+            }),
+            music &&
+              h(Select, {
+                label: "Under the voice",
+                value: String(music.under_voice_db),
+                options: [["12", "12 dB (present)"], ["18", "18 dB (background)"], ["24", "24 dB (barely there)"]],
+                onChange: (x) => v.setMusic(music.track, Number(x)),
+                disabled: busy,
+              }),
+          ),
+    );
+  }
+
   function Render({ v, edit }) {
     const r = edit.render;
     const running = r.status === "queued" || r.status === "rendering";
@@ -332,6 +365,12 @@
         h("button", { className: "btn primary", disabled: running || dirty || v.smartEdit.busy, onClick: () => v.renderSmartEdit("final") }, "Render final 1080×1920"),
       ),
       running && h("p", { role: "status" }, `Rendering the ${r.quality} of version ${r.version}…`),
+      r.status === "done" &&
+        h(
+          "p",
+          { className: "small muted" },
+          r.cached ? "Nothing changed since the last render, so it was reused instantly." : `Rendered in ${secs(r.seconds)} on this machine (cost ${r.costUsd ? "$" + r.costUsd.toFixed(2) : "$0"}). Loudness: −14 LUFS.`,
+        ),
       r.status === "failed" && h("div", { className: "error-box", role: "alert" }, r.error || "The render failed."),
       r.status === "done" && r.quality === "final" && r.renderId && h("p", { role: "status" }, `Final render of version ${r.version} saved with your renders (${secs(r.seconds)} to render).`),
       r.previewUrl && h("video", { key: r.previewUrl, src: v.mediaUrl(r.previewUrl), controls: true, playsInline: true, style: { maxHeight: "60vh", background: "#000" }, "aria-label": `Preview of version ${r.previewVersion}` }),
@@ -420,6 +459,7 @@
           h(Shots, { v, edl }),
           h(Subtitles, { v, edl, edit }),
           h(Overlays, { v, edl, edit }),
+          h(Audio, { v, edl }),
           h(Render, { v, edit }),
           h("details", { className: "panel pad" }, h("summary", null, "Redraft with other settings"), h(Settings, { v, form: s.form, starting: false })),
           h(Versions, { v }),

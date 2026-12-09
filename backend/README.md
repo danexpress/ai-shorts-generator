@@ -478,7 +478,7 @@ A batch pipeline for clipping-campaign work, built on Clipper Mode. Run `make fa
 
 ## Smart Edit
 
-Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phases 1–4 of 6 are built: word timing, speaker labels, cut candidates and the EDL core; multi-shot edits, the renderer and the Smart Edit screen; B-roll and product visuals; and animated subtitles. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
+Automatic multi-shot edits of a clip, described by a versioned **edit decision list** (EDL, `app/smartedit/edl.py`) instead of changes to the video. Phases 1–5 of 6 are built: word timing, speaker labels, cut candidates and the EDL core; multi-shot edits, the renderer and the Smart Edit screen; B-roll and product visuals; animated subtitles; and the full renderer with the Clip Factory stage. Install with `uv sync --extra smartedit` (included in `make install` / `make run`). Open it from a clip's preview: **Smart Edit**.
 
 - **Start one:** `POST /v1/projects/{id}/clips/{clipId}/smart-edits {draft: ai|rules, aggressiveness: off|light|medium|high, platform: any|shorts|tiktok|reels, splitScreen, shotSeconds}` (`GET` on the same path lists the clip's edits). The processing worker then:
   1. re-aligns only that clip's words with WhisperX (`SMARTEDIT_ALIGN=whisperx`, the default) and records each word's confidence. Without WhisperX the transcript's timing is used and marked approximate;
@@ -550,13 +550,27 @@ Automatic multi-shot edits of a clip, described by a versioned **edit decision l
   - video is cut on exact frame numbers from the cut map, so picture and sound stay in sync however many cuts there are;
   - shots are crops (a zoom is a smaller crop window, a split screen is two stacked 9:8 crops), and a "smooth" shot pans over 0.4 s;
   - every cut gets an 8 ms audio fade (no pops), and subtitles retimed through the cut map are burned in;
+  - sound: a quick audio-only pass measures the speech, then the single full pass applies the gain with a peak limiter. The result is −14 LUFS with peaks under −1.5 dBFS, the approach Story Mode's voiceovers use; tests measure each render at −14 ±1 LUFS and true peak ≤ −1 dBTP. An optional music bed (`audio.music`: a track from the music library, `STORY_MUSIC_DIR`) is set `under_voice_db` (default 18) below the measured speech and swells after the last word, using Story Mode's ducking;
+  - the render cache: each render's inputs are hashed (the EDL, the words, the quality, every asset's SHA-256, the subtitle style, the source, disclosure, hook and faces). Rendering an unchanged edit again reuses the previous file instantly, for previews and finals alike (no duplicate render record). Each render's time and cost (local: $0) are kept and shown;
   - overlays are drawn on the finished timeline. Cutaways fill the frame, picture-in-picture is a bordered inset top right that slides in, cards zoom in, and stills get Ken Burns. The speaker's audio carries on underneath.
 
   The preview is 480×854 (`ultrafast`). It is served from a signed link (`/v1/smart-edit-previews/{id}`), isn't a render, and can't be posted. The final render is 1080×1920 and becomes a normal render: it is checked against the campaign brief first (render compliance plus the EDL's campaign rules) and fingerprinted with every source stretch it uses (`clip_fingerprints.source_ranges`). Duplicate detection compares the total overlapping footage, so two edits of the same moment still count as the same clip for the one-campaign rule. Deleting the project removes its Smart Edits and previews.
+- **Clip Factory stage:** turn on "make this campaign's variants with Smart Edit" (`smart_edit`, off by default) on a campaign.
+  - Each approved moment's variants are then Smart Edits, running between mining and Auto-QA.
+  - The variants differ in cut pacing, shot length, whether B-roll is added, and subtitle style (`app/smartedit/factory.py`), and each keeps its hook line on screen.
+  - A variant waits in `editing` until its edit is drafted (`make factory` runs the Smart Edit step in every pass), then the render pool renders its EDL at final quality on this machine. QA checks it as usual, against the render's own length.
+  - Fingerprints cover every stretch used.
+  - AI drafts count against the factory's daily AI budget, not the monthly AI actions. Once that budget is spent, variants get jump cuts only, with a note.
+- **Retention:**
+  - Smart Edit previews are deleted after `render_retention_days` (7).
+  - A project's Smart Edits (they hold the transcript's words) are deleted with its analysis after `analysis_retention_days` (30).
+  - The cached word timings and face tracks go after the same 30 days, and cached stock searches after 24 hours.
+- **Golden render test:** `tests/test_smartedit_render.py` renders a fixed EDL (cuts, a punch-in, an inset overlay, karaoke subtitles) and compares perceptual hashes of frames at fixed times with `tests/fixtures/golden_smartedit.json` (within 8 of 64 bits, so encoder noise passes but a moved crop or caption doesn't). After an intended change to the output, rerun it with `UPDATE_GOLDEN=1`.
 - **Editing and versions:**
   - `PUT /v1/smart-edits/{id}/edl {edl, baseVersion}` saves a new version (409 if someone saved first). `POST /v1/smart-edits/{id}/check` validates without saving.
   - `GET /v1/smart-edits/{id}/versions` lists versions, and `POST …/versions/{n}/restore` makes an old one current again.
   - `POST /v1/smart-edits/{id}/retry` re-queues a failed edit. `POST /v1/smart-edits/{id}/redraft` drafts a new version with other settings (word timing and faces are cached).
+  - The **Sound** panel picks a music bed and how far under the voice it sits. The Render panel says how long a render took, or that an unchanged edit was reused.
   - The screen's **B-roll and visuals** panel lists each overlay with its thumbnail, source and credit. You can switch between cutaway and picture-in-picture, swap in any asset from your library, move or remove an overlay, and see the moments that got no B-roll and why.
   - The **Smart Edit screen** shows the cuts (nudge either edge by 0.1 s, or remove one), the shots (toggle a punch-in), what was adjusted automatically, preview and final rendering, and the versions (restore any). Edits are checked before they're saved as a new version.
 

@@ -51,6 +51,16 @@ class EditRecord(Base):
     render_id: Mapped[str | None] = mapped_column(String(40))  # the latest final render
     preview_name: Mapped[str | None] = mapped_column(String(80))
     preview_version: Mapped[int | None] = mapped_column(Integer)
+    preview_created_at: Mapped[int | None] = mapped_column(BigInteger)
+    # Render cache: what the last preview and final render were made from (a hash).
+    preview_key: Mapped[str | None] = mapped_column(String(64))
+    final_key: Mapped[str | None] = mapped_column(String(64))
+    render_cached: Mapped[bool | None] = mapped_column(Boolean)  # the last render was reused
+    render_cost_usd: Mapped[float | None] = mapped_column(Float)
+    # Clip Factory: the variant this edit makes, its subtitle style and hook line.
+    variant_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    subtitle_style: Mapped[str | None] = mapped_column(String(40))
+    hook_text: Mapped[str | None] = mapped_column(Text)
     broll: Mapped[bool | None] = mapped_column(Boolean)  # plan B-roll with the AI draft
     # B-roll moments: [{id, start, end, text, query, prompt, style, label, candidates}]
     moments: Mapped[list | None] = mapped_column(JSON)

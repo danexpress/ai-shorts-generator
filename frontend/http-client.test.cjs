@@ -823,6 +823,23 @@ test('smart edit: subtitle style, placement, emoji and emphasis edit the draft',
   assert.equal(page.state.smartEdit.edit.edl.subtitles.preset, 'clean-bold');  // saved version untouched until saved
 });
 
+test('smart edit: a music bed can be added, set under the voice and removed', async t => {
+  const edl = { segments: [], shots: [], overlays: [], subtitles: {}, audio: { edge_fade_ms: 8, music: null }, meta: {} };
+  const api = { me: async () => session, listProjects: async () => [], listSmartEditMusic: async () => [{ id: 'calm.mp3', label: 'calm' }] };
+  const page = component({ ...S, createApi: () => api });
+  t.after(() => page.componentWillUnmount());
+  await page.componentDidMount();
+  page.smartState({ edit: { id: 'sme_1', status: 'ready', version: 1, edl, words: [], assets: [], moments: [], render: {} } });
+  await page.loadSmartMusic();
+  assert.equal(page.state.smartEdit.music.length, 1);
+  page.setMusic('calm.mp3');
+  assert.equal(JSON.stringify(page.state.smartEdit.draft.audio.music), JSON.stringify({ track: 'calm.mp3', under_voice_db: 18 }));
+  page.setMusic('calm.mp3', 24);
+  assert.equal(page.state.smartEdit.draft.audio.music.under_voice_db, 24);
+  page.setMusic(null);
+  assert.equal(page.state.smartEdit.draft.audio.music, null);
+});
+
 test('report: timer, threshold and typed-in views go through the API', async t => {
   const calls = [];
   const report = { days: 7, campaigns: [{ campaign_id: 'cmp_1', campaign_name: 'Acme', hours: 2, posts: 1, views: 3000, estimated_usd: 6, paid_usd: null, earnings_per_hour: 3, earnings_basis: 'estimated', submission_approval_rate: null, review_approval_rate: 1, deprioritised: false }],

@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel
 
 from ..errors import ApiError
 from ..smartedit.assets import MAX_BYTES
@@ -121,6 +122,23 @@ def stream_preview(id: str, request: Request, expires: int, signature: str):
 def subtitle_styles(user: SocialUser):
     """Smart Edit subtitle styles (built in, plus any JSON files in SUBTITLE_PRESETS_DIR)."""
     return [style.public() for style in styles().values()]
+
+
+class SmartEditMusicTrack(BaseModel):
+    id: str
+    label: str
+
+
+@router.get(
+    "/v1/smart-edit-music",
+    response_model=list[SmartEditMusicTrack],
+    operation_id="listSmartEditMusic",
+)
+def music_tracks(request: Request, user: SocialUser):
+    """Tracks in the music library (STORY_MUSIC_DIR) a Smart Edit can put under the voice."""
+    from ..story import music
+
+    return music.available(request.app.state.settings)
 
 
 # ---------- assets ----------

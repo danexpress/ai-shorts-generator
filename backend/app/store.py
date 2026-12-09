@@ -461,7 +461,45 @@ class Store:
                     self.release_job(job)
                 p.status = "expired"
                 self.purge_content(p)
+                self.purge_smart_edits(p)  # they hold the transcript's words
         self.db.execute(delete(TokenRecord).where(TokenRecord.expiresAt <= now))
+        self.expire_smart_edit_files(now)
+
+    def expire_smart_edit_files(self, now: int):
+        """Smart Edit previews after the render retention period; cached word timings and
+        face tracks after the analysis period; stock search results after 24 hours."""
+        import time as wall
+
+        from .smartedit.db_models import EditRecord
+
+        root = (self.settings.media_dir / "smartedit-previews").resolve()
+        cutoff = now - self.settings.render_retention_days * 86_400_000
+        for edit in self.db.scalars(
+            select(EditRecord).where(
+                EditRecord.preview_name.is_not(None), EditRecord.preview_created_at <= cutoff
+            )
+        ):
+            path = (root / edit.preview_name).resolve()
+            if path.parent == root:
+                path.unlink(missing_ok=True)
+            edit.preview_name = edit.preview_version = edit.preview_key = None
+        cache = self.settings.media_dir / "smartedit-cache"
+        ages = {
+            "words": self.settings.analysis_retention_days,
+            "faces": self.settings.analysis_retention_days,
+            "search": 1,
+        }
+        for folder, days in ages.items():
+            directory = cache / folder
+            if not directory.is_dir():
+                continue
+            oldest = wall.time() - days * 86_400  # cache files age by the real clock
+            for path in directory.glob("*.json"):
+                try:
+                    if path.stat().st_mtime < oldest:
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    continue
 
     def tick(self):
         self.expire()

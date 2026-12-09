@@ -216,6 +216,7 @@
         checkbox(v, "allow_stock", "Stock footage and photos"),
         checkbox(v, "allow_ai_images", "AI-generated images"),
         checkbox(v, "allow_music", "Added background music"),
+        checkbox(v, "smart_edit", "Clip Factory: make this campaign's variants with Smart Edit (AI drafts use the daily AI budget)"),
       ),
       h(
         "section",

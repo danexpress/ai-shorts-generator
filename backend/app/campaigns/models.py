@@ -76,6 +76,8 @@ class CampaignBody(SocialInput):
     allow_ai_images: bool = True  # AI-generated imagery
     allow_edits: bool = True  # jump cuts, reordering and punch-in zooms
     allow_music: bool = True  # added background music
+    # The creator's choice (not from the brief): Clip Factory variants use Smart Edit.
+    smart_edit: bool = False
     status: CampaignStatus = "draft"
     notes: str | None = Field(default=None, max_length=10_000)
     brief: str | None = Field(default=None, max_length=50_000)

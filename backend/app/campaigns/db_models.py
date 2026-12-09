@@ -56,6 +56,8 @@ class CampaignRecord(Base):
     allow_ai_images: Mapped[bool] = mapped_column(Boolean, default=True)
     allow_edits: Mapped[bool] = mapped_column(Boolean, default=True)
     allow_music: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Clip Factory: make this campaign's variants with Smart Edit (off by default).
+    smart_edit: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
 

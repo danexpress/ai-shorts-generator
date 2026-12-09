@@ -17,6 +17,7 @@ import json
 import logging
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -26,8 +27,10 @@ from sqlalchemy import or_, select
 from ..ai_usage import charge_action, record_tokens
 from ..campaigns.db_models import CampaignRecord, CampaignSourceRecord
 from ..campaigns.service import CampaignService, require_render_compliance
-from ..db_models import ProjectRecord, TranscriptRecord, UploadRecord
+from ..db_models import ProjectRecord, RenderRecord, TranscriptRecord, UploadRecord
 from ..errors import ApiError
+from ..factory.costs import record_cost
+from ..factory.guard import budget_open
 from ..llm import LLMUnavailable
 from ..renderer import RendererUnavailable, RenderFailed, ffmpeg_path
 from ..rendering import record_render
@@ -45,8 +48,9 @@ from .db_models import EditAssetRecord, EditRecord, EditVersionRecord
 from .draft import lighter, rules_edl
 from .edl import EDL, Context, CutMap, EditRules, validate
 from .faces import build_detector, track
+from .factory import variant_ready
 from .llm_draft import draft_with_escalation
-from .render import render_edl
+from .render import render_edl, render_key
 from .shots import PACING, emphasis_guess, plan_shots
 from .styles import styles as subtitle_styles
 from .timing import TimingFailed, build_aligner, build_embedder, clip_timing
@@ -113,7 +117,9 @@ class SmartEditRenderView(BaseModel):
     quality: str | None
     version: int | None
     error: str | None
-    seconds: float | None
+    seconds: float | None  # time the last render took (not counting cache hits)
+    costUsd: float | None
+    cached: bool  # the last render reused an identical earlier one
     renderId: str | None
     previewVersion: int | None
     previewUrl: str | None
@@ -295,6 +301,8 @@ def view(db, edit: EditRecord, settings=None, now_s: float | None = None) -> dic
             "version": edit.render_version,
             "error": edit.render_error,
             "seconds": edit.render_seconds,
+            "costUsd": edit.render_cost_usd,
+            "cached": bool(edit.render_cached),
             "renderId": edit.render_id,
             "previewVersion": edit.preview_version,
             "previewUrl": preview_url,
@@ -302,6 +310,127 @@ def view(db, edit: EditRecord, settings=None, now_s: float | None = None) -> dic
         "createdAt": edit.created_at,
         "updatedAt": edit.updated_at,
     }
+
+
+@dataclass
+class RenderJob:
+    """Everything one render of an EDL version needs, gathered in one transaction."""
+
+    edl: EDL
+    words: list
+    source: Path
+    quality: object
+    duration: float
+    disclosure: dict | None
+    files: dict
+    sizes: dict
+    faces: dict | None
+    hook: dict | None
+    key: str
+    edit_id: str
+    user_id: str
+    clip_id: str
+
+    def render(self, settings, destination: Path):
+        return render_edl(
+            settings, self.edl, self.words, self.source, destination, self.quality,
+            self.disclosure, self.files, self.faces, self.sizes, self.hook,
+        )  # fmt: skip
+
+    def record(
+        self, db, settings, project, render_id, destination, snapshot, version, now, suffix=None
+    ):
+        """Save the final render: a normal render, fingerprinted with every stretch used."""
+        record_render(
+            db,
+            settings,
+            render_id=render_id,
+            project=project,
+            user_id=self.user_id,
+            clip={
+                "id": self.clip_id,
+                "start": min(s.start for s in self.edl.segments),
+                "end": max(s.end for s in self.edl.segments),
+                "duration": self.duration,
+                "hook": (self.hook or {}).get("text") or "",
+            },
+            destination=destination,
+            resolution=1080,
+            framing="smart",
+            captions=snapshot,
+            disclosure=self.disclosure,
+            now=now,
+            filename_suffix=suffix or f"-smart-v{version}",
+            source_ranges=[[s.start, s.end] for s in self.edl.segments],
+            edit_id=self.edit_id,
+            edit_version=version,
+        )
+
+
+def render_inputs(db, settings, campaigns, edit: EditRecord, version: int, quality) -> RenderJob:
+    """Validate the version against today's brief and gather its files (raises ApiError)."""
+    project = db.get(ProjectRecord, edit.project_id)
+    if project is None or project.status == "deleted":
+        raise ApiError("NOT_FOUND", "The source project was deleted.", 404)
+    record = version_record(db, edit, version)
+    if record is None:
+        raise ApiError("NOT_FOUND", f"Version {version} doesn't exist.", 404)
+    result = validate(EDL.model_validate(record.edl), context_for(db, settings, edit))
+    if not result.ok:
+        raise ApiError("INVALID_EDIT", " ".join(result.errors)[:2000], 422)
+    edl = result.edl
+    duration = CutMap(edl.segments).duration
+    upload = db.scalar(select(UploadRecord).where(UploadRecord.projectId == project.id))
+    root = (settings.media_dir / "sources").resolve()
+    source = (root / upload.storedName).resolve() if upload and upload.storedName else None
+    if source is None or source.parent != root or not source.is_file():
+        raise ApiError("ASSET_EXPIRED", "The source video is no longer available.", 410)
+    campaign = campaign_of(db, project.id)
+    burn = bool(campaign) and campaign.disclosure_placement in ("on_screen", "both")
+    if quality.name == "final":
+        clip = {"id": edit.clip_id, "start": 0.0, "end": duration}
+        require_render_compliance(campaigns, db, project, clip, burn)
+    disclosure = None
+    if burn and campaign.disclosure_text:
+        end = round(min(campaign.disclosure_seconds, duration), 3)
+        disclosure = {"text": campaign.disclosure_text, "start": 0.0, "end": end}
+    files, sizes, hashes = {}, {}, {}
+    for asset in db.scalars(
+        select(EditAssetRecord).where(EditAssetRecord.id.in_([o.asset_id for o in edl.overlays]))
+    ):
+        path = file_of(settings, asset)
+        if path is None:
+            raise ApiError("ASSET_EXPIRED", f"B-roll file for {asset.id} is missing.", 410)
+        files[asset.id] = (str(path), asset.media)
+        sizes[asset.id] = (asset.width or 16, asset.height or 9)
+        hashes[asset.id] = asset.sha256
+    hook = None
+    if edit.hook_text:
+        hook = {"text": edit.hook_text, "end": round(min(4.0, duration), 3)}
+    transcript = db.get(TranscriptRecord, project.id)
+    words = edit.words or []
+    extra = {
+        "source": (transcript.sourceDigest if transcript else None) or str(source),
+        "disclosure": disclosure,
+        "hook": hook,
+        "faces": edl_hash(edit.faces or {}),
+    }
+    return RenderJob(
+        edl=edl,
+        words=words,
+        source=source,
+        quality=quality,
+        duration=duration,
+        disclosure=disclosure,
+        files=files,
+        sizes=sizes,
+        faces=edit.faces,
+        hook=hook,
+        key=render_key(edl, words, quality, hashes, extra),
+        edit_id=edit.id,
+        user_id=edit.user_id,
+        clip_id=edit.clip_id,
+    )
 
 
 class SmartEditService:
@@ -790,6 +919,8 @@ class SmartEditRunner:
             if kind == "prepare":
                 edit.status = "queued" if retry else "failed"
                 edit.error = None if retry else text
+                if not retry:
+                    variant_ready(db, edit, False, text, self.now())
             else:
                 edit.render_status = "queued" if retry else "failed"
                 edit.render_error = None if retry else text
@@ -880,7 +1011,19 @@ class SmartEditRunner:
             split = edit.split_screen is not False
             want_broll = edit.broll is not False
             campaign_id = ctx.campaign_id
+            style, variant_id = edit.subtitle_style, edit.variant_id
+            if (
+                variant_id
+                and mode == "ai"
+                and budget_open(db, self.settings, user_id, self.now(), "ai")
+            ):
+                mode = "rules"  # the factory's daily AI budget is spent: no AI draft today
+                over_budget = True
+            else:
+                over_budget = False
         result, author, model_used, fixes, models = None, "rules", None, [], []
+        if over_budget:
+            fixes.append("Today's AI budget is used up, so this variant got jump cuts only.")
         if not ctx.rules.allow_edits:
             aggressiveness = "off"
             fixes.append("The brief bans edits, so the clip is kept whole (no cuts or zooms).")
@@ -955,16 +1098,21 @@ class SmartEditRunner:
                 usage = getattr(model, "usage", None)
                 record_tokens(db, user_id, "smart_edit_draft", usage, self.now())
                 cost += getattr(usage, "cost", 0) or 0
+            if variant_id and cost:
+                record_cost(db, user_id, "smart_edit", "ai", cost, self.now(), variant_id)
             if final is None:
                 edit.status = "failed"
                 edit.error = "No edit of this clip fits the brief's length."
             else:
                 if moments is not None:
                     edit.moments = moments
+                if style and style in subtitle_styles():
+                    final_edl.subtitles.preset = style
                 save_version(
                     db, edit, final_edl, author, fixes, self.now(), model_used, round(cost, 6)
                 )
                 edit.status, edit.error, edit.attempts = "ready", None, 0
+            variant_ready(db, edit, final is not None, edit.error, self.now())
             edit.lease_owner = edit.lease_until = None
             edit.updated_at = self.now()
 
@@ -973,56 +1121,34 @@ class SmartEditRunner:
     def render_one(self, edit_id: str) -> None:
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)
-            project = db.get(ProjectRecord, edit.project_id)
-            if project is None or project.status == "deleted":
-                raise ApiError("NOT_FOUND", "The source project was deleted.", 404)
-            record = version_record(db, edit, edit.render_version)
-            edl = EDL.model_validate(record.edl)
-            result = validate(edl, context_for(db, self.settings, edit))
-            if not result.ok:
-                raise ApiError("INVALID_EDIT", " ".join(result.errors)[:2000], 422)
-            edl = result.edl
-            duration = CutMap(edl.segments).duration
             quality = QUALITIES[edit.render_quality or "preview"]
-            source = self.source_of(db, project)
-            if source is None:
-                raise ApiError("ASSET_EXPIRED", "The source video is no longer available.", 410)
-            campaign = campaign_of(db, project.id)
-            burn = bool(campaign) and campaign.disclosure_placement in ("on_screen", "both")
-            clip = {"id": edit.clip_id, "start": 0.0, "end": duration}
-            if quality.name == "final":
-                require_render_compliance(self.campaigns, db, project, clip, burn)
-            disclosure = None
-            if burn and campaign.disclosure_text:
-                end = round(min(campaign.disclosure_seconds, duration), 3)
-                disclosure = {"text": campaign.disclosure_text, "start": 0.0, "end": end}
-            words, version = edit.words or [], edit.render_version
-            faces, files, sizes = edit.faces, {}, {}
-            for asset in db.scalars(
-                select(EditAssetRecord).where(
-                    EditAssetRecord.id.in_([o.asset_id for o in edl.overlays])
+            job = render_inputs(
+                db, self.settings, self.campaigns, edit, edit.render_version, quality
+            )
+            version = edit.render_version
+            if quality.name == "preview":
+                cached = (
+                    edit.preview_key == job.key
+                    and edit.preview_name
+                    and (preview_dir(self.settings) / edit.preview_name).is_file()
                 )
-            ):
-                path = file_of(self.settings, asset)
-                if path is None:
-                    raise ApiError("ASSET_EXPIRED", f"B-roll file for {asset.id} is missing.", 410)
-                files[asset.id] = (str(path), asset.media)
-                sizes[asset.id] = (asset.width or 16, asset.height or 9)
+            else:
+                previous = db.get(RenderRecord, edit.render_id) if edit.render_id else None
+                cached = (
+                    edit.final_key == job.key
+                    and previous is not None
+                    and (self.settings.media_dir / "renders" / previous.storedName).is_file()
+                )
+            if cached:  # same inputs, same video: reuse it
+                edit.preview_version = (
+                    version if quality.name == "preview" else edit.preview_version
+                )
+                self.done(edit, 0.0, cached=True)
+                return
         if quality.name == "preview":
             root = preview_dir(self.settings)
             name = f"{edit_id}-v{version}.mp4"
-            seconds, _ = render_edl(
-                self.settings,
-                edl,
-                words,
-                source,
-                root / name,
-                quality,
-                disclosure,
-                files,
-                faces,
-                sizes,
-            )
+            seconds, _ = job.render(self.settings, root / name)
             with self.database.transaction() as db:
                 edit = db.get(EditRecord, edit_id)
                 if edit is None or edit.lease_owner != self.owner:
@@ -1030,55 +1156,33 @@ class SmartEditRunner:
                     return
                 old = edit.preview_name
                 edit.preview_name, edit.preview_version = name, version
+                edit.preview_key, edit.preview_created_at = job.key, self.now()
                 self.done(edit, seconds)
             if old and old != name:
                 (root / old).unlink(missing_ok=True)
             return
         render_id = "rnd_" + uuid.uuid4().hex
-        root = (self.settings.media_dir / "renders").resolve()
-        destination = root / (render_id + ".mp4")
-        seconds, snapshot = render_edl(
-            self.settings, edl, words, source, destination, quality, disclosure, files, faces, sizes
-        )
+        destination = (self.settings.media_dir / "renders").resolve() / (render_id + ".mp4")
+        seconds, snapshot = job.render(self.settings, destination)
         with self.database.transaction() as db:
             edit = db.get(EditRecord, edit_id)
             project = db.get(ProjectRecord, edit.project_id) if edit else None
             if edit is None or project is None or edit.lease_owner != self.owner:
                 destination.unlink(missing_ok=True)
                 return
-            starts = [s.start for s in edl.segments]
-            ends = [s.end for s in edl.segments]
-            record_render(
-                db,
-                self.settings,
-                render_id=render_id,
-                project=project,
-                user_id=edit.user_id,
-                clip={
-                    "id": edit.clip_id,
-                    "start": min(starts),
-                    "end": max(ends),
-                    "duration": duration,
-                    "hook": "",
-                },
-                destination=destination,
-                resolution=1080,
-                framing="smart",
-                captions=snapshot,
-                disclosure=disclosure,
-                now=self.now(),
-                filename_suffix=f"-smart-v{version}",
-                source_ranges=[[s.start, s.end] for s in edl.segments],
-                edit_id=edit.id,
-                edit_version=version,
+            job.record(
+                db, self.settings, project, render_id, destination, snapshot, version, self.now()
             )
             project.renderCount += 1
-            edit.render_id = render_id
+            edit.render_id, edit.final_key = render_id, job.key
             self.done(edit, seconds)
 
-    def done(self, edit: EditRecord, seconds: float) -> None:
+    def done(self, edit: EditRecord, seconds: float, cached: bool = False) -> None:
         edit.render_status, edit.render_error = "done", None
-        edit.render_seconds = round(seconds, 2)
+        edit.render_cached = cached
+        if not cached:
+            # Local FFmpeg renders cost nothing but time; both are kept per clip.
+            edit.render_seconds, edit.render_cost_usd = round(seconds, 2), 0.0
         edit.lease_owner = edit.lease_until = None
         edit.attempts = 0
         edit.updated_at = self.now()

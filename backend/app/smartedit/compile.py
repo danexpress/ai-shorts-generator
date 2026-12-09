@@ -11,7 +11,7 @@
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .edl import EDL, CutMap, Overlay, Shot
 
@@ -136,6 +136,99 @@ def overlay_position(overlay: Overlay) -> tuple[str, str]:
     return x, y
 
 
+TARGET_LUFS, TRUE_PEAK = -14.0, -1.5
+MEASURE = f"loudnorm=I={TARGET_LUFS}:TP={TRUE_PEAK}:LRA=11:print_format=json"
+
+
+@dataclass
+class AudioPlan:
+    """The audio beyond the speaker's own: a music bed, and the final loudness gain.
+
+    `gain_db` comes from a quick audio-only measuring pass (`measure_command`) of the same
+    mix; the render applies it with a peak limiter so the Short lands at -14 LUFS with
+    peaks under -1.5 dBFS (the approach Story Mode's voiceovers use)."""
+
+    music: str | None = None  # path of the track
+    music_gain_db: float = 0.0  # puts the bed `under_voice_db` below the -14 LUFS speech
+    voice_end: float = 0.0  # output second the last word ends (the bed swells after it)
+    gain_db: float | None = None
+    extra: dict = field(default_factory=dict)
+
+
+def segment_inputs(edl: EDL, source: str) -> list[str]:
+    fps, args = edl.canvas.fps, []
+    for segment in edl.segments:
+        pad = 2 / fps  # a little extra so the last frame exists after rounding
+        args += [
+            "-ss",
+            f"{segment.start:.3f}",
+            "-t",
+            f"{segment.end - segment.start + pad:.3f}",
+            "-i",
+            source,
+        ]
+    return args
+
+
+def audio_graph(
+    edl: EDL, has_audio: bool, plan: AudioPlan | None, music_input: int | None, final: str
+):
+    """Filter lines from the segments' audio (plus music) to the label `final`."""
+    from ..story.music import music_filter
+
+    fade = edl.audio.edge_fade_ms / 1000
+    lines, labels = [], []
+    for index, segment in enumerate(edl.segments):
+        duration = segment.end - segment.start
+        if has_audio:
+            audio = (
+                f"[{index}:a:0]aresample=48000,aformat=channel_layouts=stereo,"
+                f"atrim=0:{duration:.3f},asetpts=PTS-STARTPTS,"
+            )
+        else:  # a silent track of the same length keeps every player happy
+            audio = f"anullsrc=r=48000:cl=stereo,atrim=0:{duration:.3f},asetpts=PTS-STARTPTS,"
+        if fade > 0 and duration > 3 * fade:
+            audio += f"afade=t=in:d={fade:.3f},afade=t=out:st={duration - fade:.3f}:d={fade:.3f},"
+        lines.append(f"{audio}anull[a{index}]")
+        labels.append(f"a{index}")
+    lines.append("".join(f"[{a}]" for a in labels) + f"concat=n={len(labels)}:v=0:a=1[speech]")
+    mixed = "speech"
+    if plan and plan.music and music_input is not None:
+        total = CutMap(edl.segments).duration
+        lines.append(music_filter(music_input, plan.music_gain_db, plan.voice_end, total))
+        lines.append("[speech][music]amix=inputs=2:normalize=0:duration=first[mixed]")
+        mixed = "mixed"
+    if plan and plan.gain_db is not None:
+        ceiling = 10 ** ((TRUE_PEAK - 1.0) / 20)  # limiter sees samples, not true peaks
+        lines.append(
+            f"[{mixed}]volume={plan.gain_db:.2f}dB,"
+            f"alimiter=limit={ceiling:.4f}:attack=5:release=50:level=false[{final}]"
+        )
+    else:
+        lines.append(f"[{mixed}]anull[{final}]")
+    return lines
+
+
+def music_args(plan: AudioPlan | None, duration: float) -> list[str]:
+    if not plan or not plan.music:
+        return []
+    return ["-stream_loop", "-1", "-t", f"{duration + 1:.3f}", "-i", plan.music]
+
+
+def measure_command(edl: EDL, source: str, ffmpeg: str, has_audio: bool, plan: AudioPlan | None):
+    """An audio-only pass over the same mix that reports its loudness (JSON on stderr)."""
+    duration = CutMap(edl.segments).duration
+    args = [ffmpeg, "-hide_banner", "-nostats", "-y", *segment_inputs(edl, source)]
+    music = music_args(plan, duration)
+    music_input = len(edl.segments) if music else None
+    args += music
+    lines = audio_graph(
+        edl, has_audio, plan and AudioPlan(**{**plan.__dict__, "gain_db": None}), music_input, "pre"
+    )
+    lines.append(f"[pre]{MEASURE}[aout]")
+    return args + ["-filter_complex", ";".join(lines), "-map", "[aout]", "-f", "null", "-"]
+
+
 def frame_at(t: float, fps: int) -> int:
     return round(t * fps)
 
@@ -149,25 +242,15 @@ def build(
     ass_filter: str | None = None,
     has_audio: bool = True,
     assets: dict[str, tuple[str, str]] | None = None,
+    plan: AudioPlan | None = None,
 ) -> list[str]:
     """The FFmpeg command for `edl` at `quality`. `assets` maps an overlay's asset id to
     (file path, "image" or "video"); overlays without a file are left out."""
     fps = edl.canvas.fps
     out_w, out_h = quality.width, quality.height
     cut_map = CutMap(edl.segments)
-    fade = edl.audio.edge_fade_ms / 1000
-    args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
-    for segment in edl.segments:
-        pad = 2 / fps  # a little extra so the last frame exists after rounding
-        args += [
-            "-ss",
-            f"{segment.start:.3f}",
-            "-t",
-            f"{segment.end - segment.start + pad:.3f}",
-            "-i",
-            source,
-        ]
-    graph, video_labels, audio_labels = [], [], []
+    args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *segment_inputs(edl, source)]
+    graph, video_labels = [], []
     previous = None
     for index, segment in enumerate(edl.segments):
         out_start, out_end = cut_map.segment_output(segment.id)
@@ -193,18 +276,6 @@ def build(
             )
             video_labels.append(label)
             previous = shot
-        duration = segment.end - segment.start
-        if has_audio:
-            audio = (
-                f"[{index}:a:0]aresample=48000,aformat=channel_layouts=stereo,"
-                f"atrim=0:{duration:.3f},asetpts=PTS-STARTPTS,"
-            )
-        else:  # a silent track of the same length keeps every player happy
-            audio = f"anullsrc=r=48000:cl=stereo,atrim=0:{duration:.3f},asetpts=PTS-STARTPTS,"
-        if fade > 0 and duration > 3 * fade:
-            audio += f"afade=t=in:d={fade:.3f},afade=t=out:st={duration - fade:.3f}:d={fade:.3f},"
-        graph.append(f"{audio}anull[a{index}]")
-        audio_labels.append(f"a{index}")
     graph.append(
         "".join(f"[{v}]" for v in video_labels) + f"concat=n={len(video_labels)}:v=1:a=0[vcat]"
     )
@@ -229,9 +300,9 @@ def build(
             f"enable='between(t,{overlay.start:.3f},{overlay.end:.3f})':eof_action=pass[b{number}]"
         )
         chain, next_input = f"b{number}", next_input + 1
-    graph.append(
-        "".join(f"[{a}]" for a in audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[aout]"
-    )
+    music = music_args(plan, cut_map.duration)
+    args += music
+    graph += audio_graph(edl, has_audio, plan, next_input if music else None, "aout")
     graph.append(f"[{chain}]{ass_filter or 'null'},format=yuv420p[vout]")
     args += [
         "-filter_complex", ";".join(graph),

@@ -5179,6 +5179,37 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
       security:
       - bearerAuth: []
+  /v1/smart-edit-music:
+    get:
+      tags:
+      - Smart Edit
+      summary: Music Tracks
+      description: Tracks in the music library (STORY_MUSIC_DIR) a Smart Edit can put under the voice.
+      operationId: listSmartEditMusic
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/SmartEditMusicTrack'
+                type: array
+                title: Response Listsmarteditmusic
+        '422':
+          description: Invalid request fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Stable API error envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - bearerAuth: []
 components:
   securitySchemes:
     bearerAuth:
@@ -9122,6 +9153,10 @@ components:
           type: boolean
           title: Allow Music
           default: true
+        smart_edit:
+          type: boolean
+          title: Smart Edit
+          default: false
         status:
           type: string
           enum:
@@ -9435,6 +9470,10 @@ components:
           type: boolean
           title: Allow Music
           default: true
+        smart_edit:
+          type: boolean
+          title: Smart Edit
+          default: false
         status:
           type: string
           enum:
@@ -11101,6 +11140,13 @@ components:
           title: Seconds
           type: number
           nullable: true
+        costUsd:
+          title: Costusd
+          type: number
+          nullable: true
+        cached:
+          type: boolean
+          title: Cached
         renderId:
           title: Renderid
           type: string
@@ -11120,6 +11166,8 @@ components:
       - version
       - error
       - seconds
+      - costUsd
+      - cached
       - renderId
       - previewVersion
       - previewUrl
@@ -11446,6 +11494,19 @@ components:
       - active_color
       - outline_color
       title: SubtitleStyle
+    SmartEditMusicTrack:
+      properties:
+        id:
+          type: string
+          title: Id
+        label:
+          type: string
+          title: Label
+      type: object
+      required:
+      - id
+      - label
+      title: SmartEditMusicTrack
   responses:
     Error401:
       description: UNAUTHENTICATED — session missing or invalid.
